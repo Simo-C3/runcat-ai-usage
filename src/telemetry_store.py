@@ -198,7 +198,12 @@ class TelemetryStore:
         usage = Usage(percentage, get("used"), get("limit"), metadata.get("amount_kind"),
                       metadata.get("unit", ""), metadata.get("currency", ""),
                       int(metadata.get("decimal_places", 0)), windows, monthly, get("resets_at"))
-        return profile, usage, stamp / 1e9, bool(success)
+        observed_at = stamp / 1e9
+        if provider.endswith("-statusline"):
+            fetched = get("fetched_at")
+            if fetched is not None and 0 < fetched <= observed_at + 60:
+                observed_at = fetched
+        return profile, usage, observed_at, bool(success)
 
     def totals(self, provider, now):
         today = local_midnight(datetime.fromtimestamp(now).astimezone().date())

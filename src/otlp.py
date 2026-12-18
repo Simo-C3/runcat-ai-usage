@@ -33,6 +33,9 @@ def finite(value):
 
 def quota_resource(service: Service, profile: str, result: CacheResult, now: float):
     metrics = []
+    # Status line quotas are evaluated at collection time as individual windows
+    # expire. The fetched_at gauge retains the original observation time.
+    evaluated_at = now if service.profile.source == "statusline" else result.fetched_at
 
     def gauge(name, value, window="primary", unit="1", metadata=None, stamp=None):
         if value is None:
@@ -42,7 +45,7 @@ def quota_resource(service: Service, profile: str, result: CacheResult, now: flo
             "unit": unit,
             "gauge": {"dataPoints": [{
                 "attributes": attributes(dict(metadata or {}, window=window)),
-                "timeUnixNano": str(round((stamp if stamp is not None else result.fetched_at) * 1e9)),
+                "timeUnixNano": str(round((stamp if stamp is not None else evaluated_at) * 1e9)),
                 "asDouble": finite(value),
             }]},
         })

@@ -65,13 +65,31 @@ class ClaudeAccountTests(unittest.TestCase):
                 self.assertEqual(self.cli("agents", "run", "claude"), 0)
                 self.assertEqual(run.call_args.args[2]["OTEL_RESOURCE_ATTRIBUTES"], expected)
 
-    def test_settings_symlink_target_does_not_change_telemetry_identity(self):
-        target = self.home / "dotfiles" / "claude.json"
-        target.parent.mkdir()
+    def test_shared_settings_are_not_tagged_even_via_real_path(self):
+        target = self.home / "shared.json"
         target.write_text("{}")
-        (self.directory / "settings.json").symlink_to(target)
-        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.directory)}):
-            self.assertEqual(self.cli("agents", "setup", "claude", "--config-path", target), 0)
-            self.assertEqual(self.cli("agents", "status", "claude"), 0)
-        env = json.loads(target.read_text())["env"]
-        self.assertEqual(env["OTEL_RESOURCE_ATTRIBUTES"], "runcat.claude_config=" + self.identifier)
+        other = self.home / ".claude-other"
+        other.mkdir()
+        for folder in (self.directory, other):
+            (folder / "settings.json").symlink_to(target)
+        for folder in (self.directory, other):
+            with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(folder)}):
+                self.assertEqual(self.cli("agents", "setup", "claude", "--config-path", target), 1)
+                self.assertEqual(target.read_text(), "{}")
+                with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch("os.execve") as run:
+                    self.assertEqual(self.cli("agents", "run", "claude"), 0)
+                    tag = hashlib.sha256(str(folder).encode()).hexdigest()[:8]
+                    self.assertIn("runcat.claude_config=" + tag, run.call_args.args[2]["OTEL_RESOURCE_ATTRIBUTES"])
+
+    def test_settings_cannot_override_another_profile_or_shadow_launch_tag(self):
+        target = self.directory / "settings.json"
+        original = '{"env":{"OTEL_RESOURCE_ATTRIBUTES":"runcat.claude_config=12345678"}}'
+        target.write_text(original)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.directory)}), mock.patch(
+                "shutil.which", return_value="/bin/claude"), mock.patch("os.execve") as run:
+            self.assertEqual(self.cli("agents", "setup", "claude"), 1)
+            self.assertEqual(target.read_text(), original)
+            self.assertEqual(self.cli("agents", "run", "claude"), 1)
+            target.write_text('{"env":{"OTEL_RESOURCE_ATTRIBUTES":"team=dev"}}')
+            self.assertEqual(self.cli("agents", "run", "claude"), 1)
+            run.assert_not_called()

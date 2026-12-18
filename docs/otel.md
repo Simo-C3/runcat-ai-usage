@@ -89,8 +89,8 @@ Codexの既存ログ・トレース設定は維持します。
 `~/.local/bin/runcat-copilot` を削除します。通常の `copilot` コマンドには影響しません。
 
 Claudeの `CLAUDE_CONFIG_DIR`、Codexの `CODEX_HOME` に対応します。
-Claudeの `--config-path` は編集先だけを指定します。リンク先を指定する場合も、
-追加アカウントの識別には登録時と同じ `CLAUDE_CONFIG_DIR` を設定してください。
+Claudeの `--config-path` は編集先だけを指定します。追加アカウントの識別には登録時と同じ
+`CLAUDE_CONFIG_DIR` を設定してください。別のアカウントの識別子は上書きしません。
 別のVS CodeプロファイルやInsidersなどには明示的に設定ファイルを指定します。
 
 ```sh
@@ -98,11 +98,21 @@ runcat-ai-usage agents setup vscode --config-path "$HOME/Library/Application Sup
 ```
 
 不正なJSONや安全に編集できないTOML形式（例: `otel = { ... }` のインラインテーブル）、
-シンボリックリンクのファイルは上書きせずエラーにします。リンク先を編集する場合は
-`--config-path` で実体を指定してください。`all` は一つの対象が失敗しても残りを処理し、
+シンボリックリンクのファイルは上書きせずエラーにします。Claudeの設定ディレクトリや
+`settings.json` がリンクの場合は、実体を指定してもプロファイル固有の設定を書き込みません。
+`all` は一つの対象が失敗しても残りを処理し、
 いずれか失敗した場合は終了コード1を返します。
 
-設定を永続化せず、CLIを一回だけOTel付きで起動することもできます。
+Claudeの設定を共有している場合は、次のように起動ごとに識別子を設定できます。
+[Claude Codeの環境変数の優先順位](https://code.claude.com/docs/en/env-vars#precedence)により、
+設定ファイルの値が起動時の値を上書きする場合があります。`OTEL_RESOURCE_ATTRIBUTES` は
+共有設定から外し、必要な共通属性はシェル側で指定してください。
+
+```sh
+CLAUDE_CONFIG_DIR="$HOME/.claude-work" runcat-ai-usage agents run claude
+```
+
+ほかのCLIも設定を永続化せずに起動できます。
 
 ```sh
 runcat-ai-usage agents run claude -- --help
@@ -169,6 +179,8 @@ runcat-ai-usage config set --rows rate,remaining,tokens,cost,change,trend
 初期設定は `rate,change,trend,tokens,cost`。保存済みの行設定はそのまま維持します。
 `remaining`はメイン利用率に対する残りの割合です。Claudeの5時間・7日枠はRateに
 個別表示し、OTLPにはそれぞれの残量も送信します。
+ステータスラインの利用枠は収集時点で有効な枠だけを集計します。Gaugeの時刻はその集計時刻です。
+元の受信時刻は `runcat.ai.plan.fetched_at` で保持し、履歴と表示の鮮度判定に使います。
 `tokens` / `cost` は対象のデータを一度受信してから表示します。
 
 | 入力メトリクス | RunCatの集計 |
