@@ -108,6 +108,8 @@ runcat-ai-usage claude list
 新規の `claude add` は `statusline` を使います。下記のステータスライン設定も必要です。
 既定のログインと以前に登録したアカウントの取得方法は変わりません。
 設定後の次の更新時に、RunCat Neoに `~/RunCatMetrics/claude-code-work.json` などを追加します。
+追加JSONと同名のファイルがすでにある場合や、出力後に編集した場合は上書きしません。
+既存ファイルを別名に移動すると次回の更新で生成します。
 登録名は英小文字・数字・ハイフン・アンダースコアで最大48文字、先頭は英数字です。
 `--title` と `--plan` は任意の表示ラベルで、プラン名による機能制限はありません。
 `claude set work --plan ""` でラベルを消せます。名前を省略した `set` は既定の設定を変えます。
@@ -150,6 +152,9 @@ TeamやEnterpriseを含め、利用枠が届かない場合は `telemetry` で�
 ```sh
 CLAUDE_CONFIG_DIR="$HOME/.claude-project" runcat-ai-usage agents setup claude
 ```
+
+設定ファイルや設定ディレクトリがシンボリックリンクの場合は、[共有設定での起動手順](docs/otel.md)に従い
+`agents run claude` を利用してください。
 
 識別子がない実績は既定アカウントに集計され、過去の実績は再分類されません。
 `telemetry` では表示設定の `tokens` と `cost` のうち、データがある先頭の項目の当日合計をバーに表示します。
@@ -277,6 +282,7 @@ runcat-ai-usage-uninstall --purge
 ```
 
 追加アカウントのJSONは登録解除後も、最後に生成した内容と一致するものだけを `--purge` で削除します。
+カスタム保存先やリンク先の状態ディレクトリは保持し、場所を表示します。履歴などの削除範囲は[データ保存](docs/data-storage.md)を参照してください。
 RunCat Neoに追加したCustom Metrics Sourceは別途削除してください。
 
 `--purge` でも各エージェントのOTel設定・バックアップ・Copilot用ランチャーは残ります。

@@ -21,6 +21,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import sys
 from xml.parsers.expat import ExpatError
 
@@ -46,8 +47,15 @@ if isinstance(recorded, dict):
                 path.unlink()
 for name in ("claude-code.json", "codex.json", "github-copilot.json"):
     (output / name).unlink(missing_ok=True)
+# Only the app's dedicated default directory is safe to remove recursively.
+if state == Path(sys.argv[2]) and not state.is_symlink():
+    if state.is_dir():
+        shutil.rmtree(state)
+else:
+    print(f"Kept custom or linked state directory: {state}", file=sys.stderr)
+    print("Review any remaining usage history, settings and cache before manual removal.", file=sys.stderr)
 PYTHON
-    rm -rf "$SUPPORT_ROOT/state" "$SUPPORT_ROOT/otel"
+    rm -rf "$SUPPORT_ROOT/otel"
     rm -rf "$HOME/Library/Logs/RunCat AI Usage"
 fi
 for JOB in "$LABEL" "$LABEL.collector" "$LABEL.receiver"; do

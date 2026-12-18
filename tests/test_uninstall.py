@@ -44,6 +44,27 @@ class UninstallTests(unittest.TestCase):
                 subprocess.run(["/bin/sh", str(script), *options], env=env, check=True, capture_output=True)
                 for name in ("old", "work"):
                     self.assertEqual((output / f"claude-code-{name}.json").exists(), not options)
+                self.assertEqual(state.exists(), not options)
                 self.assertEqual(edited.read_text(), "user content")
                 self.assertEqual(other.read_text(), "unrelated")
                 self.assertTrue(link.is_symlink())
+
+    def test_custom_state_is_reported_and_default_state_is_untouched(self):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "uninstall.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            stub = home / "launchctl"
+            stub.write_text("#!/bin/sh\nexit 0\n")
+            stub.chmod(0o755)
+            state = home / "shared"
+            default = home / "Library/Application Support/RunCat AI Usage/state"
+            for directory in (state, default):
+                directory.mkdir(parents=True)
+                (directory / "history.db").write_text("unrelated")
+            env = {"HOME": tmp, "PATH": tmp + ":/bin:/usr/bin", "RUNCAT_AI_USAGE_PYTHON": sys.executable,
+                   "RUNCAT_AI_USAGE_STATE_DIR": str(state)}
+            result = subprocess.run(["/bin/sh", str(script), "--purge"], env=env,
+                                    capture_output=True, text=True, check=True)
+            self.assertIn(str(state), result.stderr)
+            for directory in (state, default):
+                self.assertEqual((directory / "history.db").read_text(), "unrelated")

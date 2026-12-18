@@ -24,7 +24,6 @@ def render(home, output_directory, state_directory, now=None):
     config = load_display_config(state_directory)
     manifest = state_directory / "profile-snapshots.json"
     recorded = read_object(manifest) or {}
-    generated = {}
     with TelemetryStore(state_directory) as store, HistoryStore(state_directory / "history.db") as history:
         for service in services(home, state_directory):
             native_only = service.profile.source == "telemetry"
@@ -74,12 +73,20 @@ def render(home, output_directory, state_directory, now=None):
                 value["lastUpdatedDate"] = iso_timestamp(last)
             elif fetched_at is None:
                 value["lastUpdatedDate"] = iso_timestamp(0)
-            data = atomic_write_json(output_directory / service.filename, value)
-            if service.profile.identifier:
-                generated[service.filename] = hashlib.sha256(data).hexdigest()
-        # Keep removed profiles until --purge. Never delete by filename pattern alone.
-        if any(recorded.get(name) != digest for name, digest in generated.items()):
-            atomic_write_json(manifest, {**recorded, **generated})
+            path = output_directory / service.filename
+            if not service.profile.identifier:
+                atomic_write_json(path, value)
+                continue
+            previous = recorded.get(service.filename) or ""
+            try:
+                data = atomic_write_json(path, value, expected_digest=previous)
+            except FileExistsError as error:
+                print("Skipping {}: {}".format(path, error), file=sys.stderr)
+                continue
+            digest = hashlib.sha256(data).hexdigest()
+            if previous != digest:
+                recorded[service.filename] = digest
+                atomic_write_json(manifest, recorded)
         history.prune(now - MAX_TREND_PERIOD_SECONDS - 86400)
 
 

@@ -126,7 +126,9 @@ runcat-ai-usage claude list
 New profiles default to `statusline` and require the status line setup below.
 The default login and existing registrations keep their current source.
 After the next update, add `~/RunCatMetrics/claude-code-work.json` and other
-new files in RunCat Neo. Names accept 1–48 lowercase letters, digits, hyphens
+new files in RunCat Neo. If an additional snapshot name is already taken or
+the generated file was edited, move that file aside to resume updates.
+Names accept 1–48 lowercase letters, digits, hyphens
 and underscores, starting with a letter or digit. Titles and plans are optional
 local labels. Clear a label with `claude set work --plan ""`. Omit the name
 from `set` to change the default profile.
@@ -169,6 +171,10 @@ Run setup for each additional login, even if previously configured, and restart 
 ```sh
 CLAUDE_CONFIG_DIR="$HOME/.claude-project" runcat-ai-usage agents setup claude
 ```
+
+For linked settings or a linked config directory, use `agents run claude`
+with the profile’s `CLAUDE_CONFIG_DIR`. Keep `OTEL_RESOURCE_ATTRIBUTES` in the
+shell and out of shared settings so Claude Code can use the per-launch tag.
 
 Untagged activity counts towards the default login. Past activity stays where
 it was recorded. In telemetry mode the bar shows today's total for the first
@@ -331,6 +337,8 @@ Remove the three Custom Metrics sources from RunCat Neo separately.
 
 For additional accounts, `--purge` removes snapshots matching the last generated
 content, including snapshots from removed profiles. Edited files are kept.
+Custom or linked state directories are preserved and their paths are reported.
+Review remaining history, settings and cache there before manual removal.
 
 Even with `--purge`, native agent OTel settings, backups, and the Copilot launcher
 remain. There is no automatic agent-settings removal command yet. Before

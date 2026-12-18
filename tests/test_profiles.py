@@ -11,7 +11,7 @@ from unittest import mock
 from app import doctor, main, run_once
 from claude_accounts import REGISTRY, config_id
 from cache import read_sample
-from otlp import quota_resource
+from otlp import attribute_values, quota_resource
 from config import DisplayConfig, save_display_config
 from models import Usage
 from providers.claude import claude_profile_key, parse_claude_usage, parse_statusline
@@ -138,6 +138,52 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(card["metricsBarValue"], expected)
             if seconds >= 5:
                 self.assertNotIn("99%", str(card))
+
+    def test_recalculated_gauge_has_new_time_but_original_freshness(self):
+        self.cli("add", "work", self.work)
+        service = services(self.home, self.state)[1]
+        self.cli("statusline", "work", payload={"rate_limits": {
+            "five_hour": {"used_percentage": 99, "resets_at": self.now + 5},
+            "seven_day": {"used_percentage": 12, "resets_at": self.now + 300},
+        }})
+        with TelemetryStore(self.state) as store:
+            for elapsed, expected in ((0, 99), (60, 12)):
+                now = self.now + elapsed
+                sample = read_sample(service.sample_path, now)
+                resource = quota_resource(service, service.state_key(), sample, now)
+                metrics = resource["scopeMetrics"][0]["metrics"]
+                point = next(p for m in metrics if m["name"].endswith(".utilization")
+                             for p in m["gauge"]["dataPoints"]
+                             if attribute_values(p["attributes"])["window"] == "primary")
+                self.assertEqual(point["asDouble"], expected)
+                self.assertEqual(int(point["timeUnixNano"]), round(now * 1e9))
+                store.ingest({"resourceMetrics": [resource]}, now)
+                _, usage, fetched, _ = store.quota(service.quota_key)
+                self.assertEqual(usage.percentage, expected)
+                self.assertEqual(fetched, self.now)
+
+    def test_unmanaged_and_changed_files_do_not_block_other_profiles(self):
+        self.cli("add", "work", self.work)
+        self.output.mkdir()
+        target = self.output / "claude-code-work.json"
+        for existing in ("unmanaged", "edited"):
+            target.write_text(existing)
+            with contextlib.redirect_stderr(io.StringIO()) as errors:
+                render(self.home, self.output, self.state)
+            self.assertIn("Skipping", errors.getvalue())
+            self.assertEqual(target.read_text(), existing)
+            self.assertTrue((self.output / "codex.json").exists())
+            target.unlink()
+            render(self.home, self.output, self.state)
+            self.assertEqual(json.loads(target.read_text())["title"], "Claude Code (work)")
+        self.cli("set", "work", "--title", "updated")
+        render(self.home, self.output, self.state)
+        self.assertEqual(json.loads(target.read_text())["title"], "updated")
+        target.unlink()
+        target.symlink_to(self.output / "missing")
+        with contextlib.redirect_stderr(io.StringIO()):
+            render(self.home, self.output, self.state)
+        self.assertTrue(target.is_symlink())
 
     def test_gateway_spend_expires_even_without_new_status_input(self):
         self.cli("add", "work", self.work, "--source", "statusline")
