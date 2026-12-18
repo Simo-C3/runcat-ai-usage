@@ -337,8 +337,10 @@ Remove the three Custom Metrics sources from RunCat Neo separately.
 
 For additional accounts, `--purge` removes snapshots matching the last generated
 content, including snapshots from removed profiles. Edited files are kept.
-Custom or linked state directories are preserved and their paths are reported.
-Review remaining history, settings and cache there before manual removal.
+For a custom state directory, automatic cleanup requires an absolute path and
+a directory created by the installer. Only reserved RunCat filenames in verified
+directories are removed. Pre-existing directories, links and unrecognized files
+are kept. Check any reported paths for remaining data.
 
 Even with `--purge`, native agent OTel settings, backups, and the Copilot launcher
 remain. There is no automatic agent-settings removal command yet. Before

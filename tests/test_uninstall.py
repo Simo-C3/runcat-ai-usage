@@ -68,3 +68,85 @@ class UninstallTests(unittest.TestCase):
             self.assertIn(str(state), result.stderr)
             for directory in (state, default):
                 self.assertEqual((directory / "history.db").read_text(), "unrelated")
+
+
+class CustomStateTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.support = self.home / "Library/Application Support/RunCat AI Usage"
+        self.support.mkdir(parents=True)
+        self.state = self.home / "Private data"
+        self.scripts = Path(__file__).resolve().parents[1] / "scripts"
+        stub = self.home / "launchctl"
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o755)
+        self.env = {"HOME": tmp.name, "PATH": tmp.name + ":/bin:/usr/bin",
+                    "RUNCAT_AI_USAGE_PYTHON": sys.executable,
+                    "RUNCAT_AI_USAGE_STATE_DIR": str(self.state)}
+
+    def prepare(self):
+        subprocess.run([sys.executable, "-I", str(self.scripts / "state.py"), "prepare",
+                        str(self.support), str(self.state)], env=self.env, check=True)
+
+    def uninstall(self, *args):
+        return subprocess.run(["/bin/sh", str(self.scripts / "uninstall.sh"), *args],
+                              env=self.env, check=True, text=True, capture_output=True)
+
+    def test_only_purge_removes_managed_state_after_reinstall(self):
+        self.prepare()
+        for name in ("display.json", "history.db", "telemetry.db", "telemetry.db-wal",
+                     "claude-accounts.json", "profile-snapshots.json", "cache/codex.json",
+                     "cache/claude-code-0123abcd-0123456789abcdef.json",
+                     "statusline/claude-code-0123abcd.json", "collector-queue/exporter_otlp_http_runcat_metrics"):
+            (self.state / name).touch()
+        self.prepare()
+        self.uninstall()
+        self.assertTrue((self.state / "history.db").exists())
+        self.uninstall("--purge")
+        self.assertFalse(self.state.exists())
+        self.assertFalse((self.support / "custom-state.json").exists())
+
+    def test_keeps_other_files_links_and_replaced_subdirectories(self):
+        self.prepare()
+        (self.state / "history.db").touch()
+        (self.state / "display.json").symlink_to(self.home / "personal")
+        (self.state / "cache").rename(self.home / "original")
+        (self.state / "cache").mkdir()
+        (self.state / "statusline").rmdir()
+        (self.state / "statusline").symlink_to(self.home)
+        files = [self.home / "claude-code.json", self.state / "cache/codex.json",
+                 self.state / "notes", self.state / "collector-queue/custom"]
+        for path in files:
+            path.write_text("keep")
+        self.assertIn(str(self.state), self.uninstall("--purge").stderr)
+        self.assertFalse((self.state / "history.db").exists())
+        for path in files:
+            self.assertEqual(path.read_text(), "keep")
+        self.assertTrue((self.state / "display.json").is_symlink())
+        self.assertTrue((self.state / "statusline").is_symlink())
+
+    def test_reinstall_never_claims_existing_or_replaced_state(self):
+        self.prepare()
+        old = self.home / "old"
+        self.state.rename(old)
+        (old / "history.db").touch()
+        self.state.symlink_to(old)
+        self.uninstall("--purge")
+        self.assertTrue((old / "history.db").exists())
+        self.state.unlink()
+        self.state.mkdir()
+        history = self.state / "history.db"
+        history.touch()
+        self.prepare()
+        self.assertIn(str(self.state), self.uninstall("--purge").stderr)
+        self.assertTrue(history.exists())
+
+    def test_corrupt_record_preserves_state(self):
+        self.prepare()
+        (self.support / "custom-state.json").write_text("{")
+        history = self.state / "history.db"
+        history.touch()
+        self.assertIn(str(self.state), self.uninstall("--purge").stderr)
+        self.assertTrue(history.exists())

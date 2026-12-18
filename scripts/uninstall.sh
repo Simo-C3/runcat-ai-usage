@@ -15,46 +15,7 @@ rm -f "$SUPPORT_ROOT/bin/otelcol-contrib"
 rm -rf "$APP"
 
 if [ "${1:-}" = "--purge" ]; then
-    "${RUNCAT_AI_USAGE_PYTHON:-/usr/bin/python3}" -I - "$LAUNCH_AGENT" "$SUPPORT_ROOT/state" <<'PYTHON'
-import hashlib
-import json
-import os
-from pathlib import Path
-import plistlib
-import shutil
-import sys
-from xml.parsers.expat import ExpatError
-
-try:
-    with open(sys.argv[1], "rb") as source:
-        installed = plistlib.load(source).get("EnvironmentVariables", {})
-except (OSError, ValueError, AttributeError, ExpatError):
-    installed = {}
-
-def directory(key, default):
-    return Path(os.environ.get(key) or installed.get(key) or default).expanduser()
-
-output = directory("RUNCAT_AI_USAGE_OUTPUT_DIR", Path.home() / "RunCatMetrics")
-state = directory("RUNCAT_AI_USAGE_STATE_DIR", sys.argv[2])
-try:
-    recorded = json.loads((state / "profile-snapshots.json").read_text(encoding="utf-8"))
-except (OSError, ValueError):
-    recorded = {}
-if isinstance(recorded, dict):
-    for path in output.glob("claude-code-*.json"):
-        if path.name in recorded and not path.is_symlink() and path.is_file():
-            if hashlib.sha256(path.read_bytes()).hexdigest() == recorded[path.name]:
-                path.unlink()
-for name in ("claude-code.json", "codex.json", "github-copilot.json"):
-    (output / name).unlink(missing_ok=True)
-# Only the app's dedicated default directory is safe to remove recursively.
-if state == Path(sys.argv[2]) and not state.is_symlink():
-    if state.is_dir():
-        shutil.rmtree(state)
-else:
-    print(f"Kept custom or linked state directory: {state}", file=sys.stderr)
-    print("Review any remaining usage history, settings and cache before manual removal.", file=sys.stderr)
-PYTHON
+    "${RUNCAT_AI_USAGE_PYTHON:-/usr/bin/python3}" -I "$(dirname "$0")/state.py" purge "$SUPPORT_ROOT" "$LAUNCH_AGENT"
     rm -rf "$SUPPORT_ROOT/otel"
     rm -rf "$HOME/Library/Logs/RunCat AI Usage"
 fi
