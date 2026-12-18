@@ -10,6 +10,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import claude_accounts
+
 AGENTS = ("claude", "codex", "copilot", "vscode")
 BASE = "http://127.0.0.1:4318"
 METRICS = BASE + "/v1/metrics"
@@ -250,15 +252,31 @@ def copilot_launcher():
     return '\n'.join(lines) + '\n'
 
 
-def desired_text(agent, original):
+def claude_environment(env, directory):
+    settings = CLAUDE_ENV.copy()
+    key = "OTEL_RESOURCE_ATTRIBUTES"
+    existing = env.get(key, "")
+    if not isinstance(existing, str):
+        raise SetupError("OTEL_RESOURCE_ATTRIBUTES must be a string.")
+    items = [part for part in existing.split(",")
+             if part and part.partition("=")[0].strip() != claude_accounts.ATTRIBUTE]
+    if directory.absolute() != Path.home() / ".claude":
+        items.append(claude_accounts.ATTRIBUTE + "=" + claude_accounts.config_id(directory.absolute()))
+    if items or key in env:
+        settings[key] = ",".join(items)
+    return settings
+
+
+def desired_text(agent, original, path=None):
     if agent == 'claude':
         data, _ = json_document(original or '{}')
         env = data.setdefault('env', {})
         if not isinstance(env, dict):
             raise SetupError("Claude settings.env must be an object.")
-        if all(env.get(k) == v for k, v in CLAUDE_ENV.items()):
+        settings = claude_environment(env, path.parent if path else config_path(Path.home(), agent).parent)
+        if all(env.get(k) == v for k, v in settings.items()):
             return original
-        env.update(CLAUDE_ENV)
+        env.update(settings)
         return json.dumps(data, ensure_ascii=False, indent=2) + '\n'
     if agent == 'codex':
         return merge_codex(original)
@@ -299,7 +317,7 @@ def run_agent(agent, arguments):
         raise SetupError("{} is not installed or is not on PATH.".format(agent))
     env = os.environ.copy()
     if agent == 'claude':
-        env.update(CLAUDE_ENV)
+        env.update(claude_environment(env, config_path(Path.home(), agent).parent))
     elif agent == 'copilot':
         env.update(COPILOT_ENV)
     arguments = list(arguments)
@@ -324,7 +342,7 @@ def execute(arguments, home):
             path = custom.expanduser() if custom else config_path(home, agent)
             try:
                 original = path.read_bytes().decode('utf-8') if path.exists() else ''
-                updated = desired_text(agent, original)
+                updated = desired_text(agent, original, path)
                 ready = path.is_file() and original == updated
                 if agent == 'copilot':
                     ready = ready and os.access(path, os.X_OK)

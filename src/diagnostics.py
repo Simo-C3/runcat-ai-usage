@@ -182,6 +182,10 @@ def background_diagnostics(
             if fetched.tzinfo is None:
                 raise ValueError("lastUpdatedDate has no timezone")
             age = now - fetched.timestamp()
+            if service.fetcher is None and isinstance(value.get("metrics"), list):
+                detail = "last sample {:.0f}s ago".format(age) if fetched.timestamp() else "no samples yet"
+                print("INFO {} {}: {}".format(service.title, service.profile.source, detail))
+                continue
             recent = (
                 -60 <= age <= MAX_AGE_SECONDS
                 and isinstance(value.get("metrics"), list)

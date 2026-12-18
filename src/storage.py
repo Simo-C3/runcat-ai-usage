@@ -10,7 +10,7 @@ def read_object(path: Path) -> Optional[Dict[str, Any]]:
         with path.open(encoding="utf-8") as source:
             value = json.load(source)
         return value if isinstance(value, dict) else None
-    except (OSError, json.JSONDecodeError, TypeError):
+    except (OSError, UnicodeError, json.JSONDecodeError, TypeError):
         return None
 
 

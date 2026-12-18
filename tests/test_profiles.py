@@ -1,0 +1,135 @@
+import contextlib
+import io
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from app import doctor, main, run_once
+from claude_accounts import REGISTRY, config_id
+from config import DisplayConfig, save_display_config
+from models import Usage
+from providers.claude import claude_profile_key, parse_claude_usage, parse_statusline
+from receiver import render
+from services import services
+from telemetry_store import TelemetryStore
+
+
+class ProfileTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.state = self.home / "state"
+        self.output = self.home / "output"
+        self.work = self.home / "my config"
+        self.work.mkdir()
+        self.now = time.time()
+        patch = mock.patch("app.Path.home", return_value=self.home)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def cli(self, *args, payload=None, expected=0):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), mock.patch(
+                "sys.stdin", io.StringIO(json.dumps(payload))), mock.patch("time.time", return_value=self.now):
+            result = main(["--state-dir", str(self.state), "claude", *map(str, args)])
+        self.assertEqual(result, expected, out.getvalue())
+        return out.getvalue()
+
+    def test_legacy_registry_migration_and_independent_metadata(self):
+        self.state.mkdir()
+        registry = self.state / REGISTRY.filename
+        registry.write_text(json.dumps({"work": config_id(self.work)}))
+        self.cli("set", "--title", "個人", "--plan", "Pro", "--source", "statusline")
+        self.cli("set", "work", "--title", "組織", "--plan", "Custom Plan")
+        personal, work = services(self.home, self.state)[:2]
+        self.assertEqual(personal.title, "個人 · Pro")
+        self.assertEqual(work.title, "組織 · Custom Plan")
+        self.assertEqual(work.key, "claude-code-" + config_id(self.work))
+        self.assertEqual(work.filename, "claude-code-work.json")
+        self.assertEqual(work.profile.source, "oauth")
+        self.assertNotIn(str(self.work), registry.read_text())
+        before = registry.read_bytes()
+        self.cli("set", "work", "--title", "bad\ntext", expected=1)
+        self.assertEqual(before, registry.read_bytes())
+        self.cli("set", "work", "--plan", "")
+        self.assertEqual(services(self.home, self.state)[1].title, "組織")
+
+    def test_local_sources_never_read_keychain_or_export_titles(self):
+        self.cli("set", "--source", "telemetry")
+        self.cli("add", "corp", self.work, "--source", "statusline", "--title", "SecretTeam")
+        payload = {"workspace": {"current_dir": "private"}, "session_id": "sensitive",
+                   "rate_limits": {"five_hour": {"used_percentage": 23},
+                                   "seven_day": {"used_percentage": 89, "resets_at": self.now - 1}}}
+        self.assertEqual(self.cli("statusline", "corp", payload=payload), "23%\n")
+        self.cli("statusline", "corp", "--quiet", payload={"cost": {"total_cost_usd": 5}})
+        saved = next((self.state / "statusline").glob("*.json")).read_text()
+        self.assertNotIn("private", saved)
+        self.assertNotIn("sensitive", saved)
+        catalog = services(self.home, self.state)[:2]
+        with mock.patch("services.load_claude_credential", side_effect=AssertionError), mock.patch(
+                "app.services", return_value=catalog), mock.patch("app.export_metrics") as export, mock.patch(
+                "app.time.time", return_value=self.now + 30), mock.patch(
+                "app.background_diagnostics", return_value=0), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(doctor(self.home, self.output, self.state), 0)
+            self.assertEqual(run_once(self.home, self.state, 0), 0)
+            batch = export.call_args.args[0]
+            self.assertEqual(len(batch["resourceMetrics"]), 1)
+            self.assertNotIn("SecretTeam", json.dumps(batch))
+            self.assertNotIn("corp", json.dumps(batch))
+        with TelemetryStore(self.state) as store:
+            store.ingest(batch, self.now + 30)
+            _, usage, stamp, ok = store.quota(catalog[1].quota_key)
+            self.assertTrue(ok)
+            self.assertAlmostEqual(stamp, self.now, places=5)
+            self.assertEqual(usage.percentage, 23)
+            self.assertIsNone(store.quota(catalog[1].key)[1])
+        render(self.home, self.output, self.state, self.now + 200)
+        card = json.loads((self.output / "claude-code-corp.json").read_text())
+        self.assertIn("Stale", str(card["metrics"]))
+        self.assertEqual(card["title"], "SecretTeam")
+
+    def test_statusline_gateway_and_absent_limits(self):
+        self.assertIsNone(parse_statusline({}, self.now))
+        for spend, percentage, amount in [
+            ({"used_percentage": 0}, 0, None),
+            ({"used_usd": 20, "limit_usd": 50}, 40, 20),
+            ({"used_usd": 20}, None, 20),
+        ]:
+            usage = parse_statusline({"rate_limits": {"spend_limit": spend}}, self.now)
+            self.assertEqual(usage.percentage, percentage)
+            self.assertEqual(usage.used_amount, amount)
+            self.assertEqual(usage.currency, "USD")
+
+    def test_same_organization_without_account_id_does_not_share_history(self):
+        a = {"accessToken": "first", "organizationUuid": "org"}
+        b = {"accessToken": "second", "organizationUuid": "org"}
+        self.assertNotEqual(claude_profile_key(a), claude_profile_key(b))
+
+    def test_window_and_amount_only_round_trip(self):
+        save_display_config(self.state, DisplayConfig(rows=("rate", "remaining")))
+        limited = parse_claude_usage({"seven_day": {"utilization": 10},
+                                      "seven_day_sonnet": {"utilization": 92},
+                                      "extra_usage": {"used_credits": 5, "monthly_limit": 10}})
+        self.assertEqual(limited.percentage, 10)
+        amount = parse_claude_usage({"extra_usage": {
+            "used_credits": 1234, "decimal_places": 2, "currency": "USD"}})
+        self.assertIsNone(amount.percentage)
+        self.assertEqual(Usage.from_dict(amount.to_dict()), amount)
+        with mock.patch("services.load_claude_credential", return_value={"accessToken": "fixture"}), mock.patch(
+                "services.fetch_claude_usage", side_effect=[limited, amount]):
+            for expected in (limited, amount):
+                self.now += 60
+                with mock.patch("app.services", return_value=services(self.home, self.state)[:1]), mock.patch(
+                        "app.export_metrics") as export, mock.patch("time.time", return_value=self.now):
+                    run_once(self.home, self.state, 0)
+                with TelemetryStore(self.state) as store:
+                    store.ingest(export.call_args.args[0], self.now)
+                    self.assertEqual(store.quota("claude-code")[1], expected)
+        render(self.home, self.output, self.state, self.now)
+        card = json.loads((self.output / "claude-code.json").read_text())
+        self.assertEqual(card["metricsBarValue"], "$12.34")
+        self.assertEqual(card["metrics"], [{"title": "Monthly", "formattedValue": "$12.34"}])

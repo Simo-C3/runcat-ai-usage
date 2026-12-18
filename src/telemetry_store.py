@@ -6,9 +6,10 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+import claude_accounts
 from config import MAX_TREND_PERIOD_SECONDS
 from history import local_midnight
-from models import MonthlyUsage, Usage, UsageWindow
+from models import WINDOW_KEY, MonthlyUsage, Usage, UsageWindow, window_keys
 from otlp import SCOPE, attribute_values, finite
 
 
@@ -17,13 +18,22 @@ PLAN_METRICS = {"fetch.success", "fetched_at", "utilization", "remaining_percent
                 "used", "limit", "remaining", "enabled"}
 
 
+def claude_key(resource):
+    identifier = resource.get(claude_accounts.ATTRIBUTE)
+    if identifier is None:
+        return "claude-code"
+    if not isinstance(identifier, str) or not claude_accounts.CONFIG_ID.fullmatch(identifier):
+        raise ValueError("Invalid Claude config identifier")
+    return "claude-code-" + identifier
+
+
 def native_metric(name, resource, point_attributes):
     """Map only documented measurements, avoiding cached/reasoning token overlap."""
     service = str(resource.get("service.name", ""))
     if name == "claude_code.token.usage":
-        return "claude-code", "tokens"
+        return claude_key(resource), "tokens"
     if name == "claude_code.cost.usage":
-        return "claude-code", "cost"
+        return claude_key(resource), "cost"
     if name in ("turn.token_usage", "codex.turn.token_usage") and "codex" in service.lower():
         if point_attributes.get("token_type") in ("input", "output"):
             return "codex", "tokens"
@@ -84,11 +94,17 @@ class TelemetryStore:
                         if name.startswith(SCOPE + ".") and kind == "gauge":
                             short_name = name[len(SCOPE) + 1:]
                             window = attrs.get("window", "primary")
-                            if short_name not in PLAN_METRICS or window not in ("primary", "five_hour", "seven_day", "monthly"):
+                            if short_name not in PLAN_METRICS or not isinstance(window, str):
+                                continue
+                            if window not in ("primary", "monthly") and not WINDOW_KEY.fullmatch(window):
                                 continue
                             provider, profile = resource.get("ai.provider"), resource.get("runcat.profile")
                             if provider not in PROVIDERS or not isinstance(profile, str) or not profile:
                                 continue
+                            if provider == "claude-code":
+                                provider = claude_key(resource)
+                            if resource.get("runcat.source") == "statusline":
+                                provider += "-statusline"
                             value = finite(point.get("asDouble", point.get("asInt")))
                             if value < 0 or (short_name in ("utilization", "remaining_percent") and value > 100):
                                 raise ValueError("invalid plan value")
@@ -150,27 +166,31 @@ class TelemetryStore:
         # A resolved new account never inherits the previous account's quota.
         if profile == provider and not success:
             previous = self.db.execute("""SELECT profile FROM quota
-                WHERE provider=? AND name='utilization' AND window='primary'
+                WHERE provider=? AND name IN ('utilization', 'used') AND window='primary'
                 ORDER BY stamp DESC LIMIT 1""", (provider,)).fetchone()
             if previous:
                 profile = previous[0]
         rows = self.db.execute("SELECT name, window, stamp, value, attributes FROM quota WHERE provider=? AND profile=?",
                                (provider, profile)).fetchall()
         points = {(name, window): (stamp, value, json.loads(attrs)) for name, window, stamp, value, attrs in rows}
-        primary = points.get(("utilization", "primary"))
-        if primary is None:
+        # A new amount-only sample supersedes an older percentage (and vice versa).
+        primary = [points[(name, "primary")] for name in ("utilization", "used")
+                   if (name, "primary") in points]
+        if not primary:
             return profile, None, None, False
-        stamp, percentage, metadata = primary
+        stamp, _, metadata = max(primary, key=lambda item: item[0])
 
         def get(name, window="primary"):
             item = points.get((name, window))
             return item[1] if item and item[0] == stamp else None
 
+        percentage = get("utilization")
+        keys = window_keys(window for name, window in points if name == "utilization")
         windows = tuple(UsageWindow(window, get("utilization", window))
-                        for window in ("five_hour", "seven_day") if get("utilization", window) is not None)
+                        for window in keys if get("utilization", window) is not None)
         monthly = None
         if get("enabled", "monthly") is not None:
-            item = points.get(("utilization", "monthly")) or points.get(("used", "monthly"))
+            item = points.get(("utilization" if get("utilization", "monthly") is not None else "used", "monthly"))
             extra = item[2] if item and item[0] == stamp else {}
             monthly = MonthlyUsage(bool(get("enabled", "monthly")), get("utilization", "monthly"),
                 get("used", "monthly"), get("limit", "monthly"), extra.get("currency", ""),

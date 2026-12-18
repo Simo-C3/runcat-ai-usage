@@ -75,9 +75,14 @@ def quota_resource(service: Service, profile: str, result: CacheResult, now: flo
             window_values("monthly", monthly.percentage, monthly.used_amount, monthly.limit_amount,
                           {"currency": monthly.currency, "decimal_places": monthly.decimal_places,
                            "amount_kind": "currency"})
+    resource = {"service.name": "runcat-ai-usage-quota",
+                "ai.provider": service.provider, "runcat.profile": profile}
+    if service.profile.identifier:
+        resource[service.config_attribute] = service.profile.identifier
+    if service.profile.source == "statusline":
+        resource["runcat.source"] = "statusline"
     return {
-        "resource": {"attributes": attributes({"service.name": "runcat-ai-usage-quota",
-                     "ai.provider": service.key, "runcat.profile": profile})},
+        "resource": {"attributes": attributes(resource)},
         "scopeMetrics": [{"scope": {"name": SCOPE}, "metrics": metrics}],
     }
 

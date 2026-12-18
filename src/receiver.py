@@ -22,21 +22,30 @@ def render(home, output_directory, state_directory, now=None):
     now = time.time() if now is None else now
     config = load_display_config(state_directory)
     with TelemetryStore(state_directory) as store, HistoryStore(state_directory / "history.db") as history:
-        for service in services(home):
-            profile, usage, fetched_at, success = store.quota(service.key)
-            history.record(profile, usage, fetched_at)
+        for service in services(home, state_directory):
+            native_only = service.profile.source == "telemetry"
+            profile, usage, fetched_at, success = store.quota(service.quota_key)
+            counter = usage
+            if usage is not None and usage.monthly and usage.monthly.used_amount is not None:
+                # A rolling percentage and a monetary counter can coexist.
+                counter = replace(usage, used_amount=usage.monthly.used_amount, amount_kind="currency",
+                                  currency=usage.monthly.currency, decimal_places=usage.monthly.decimal_places)
+            history.record(profile, counter, fetched_at)
             summary = (history.summary(profile, now, trend_period_seconds(config.trend_period))
-                       if usage is not None and usage.used_amount is not None else None)
+                       if counter is not None and counter.used_amount is not None else None)
             value = snapshot(service.title, service.symbol, usage, fetched_at, summary, config)
             ja = config.language == "ja"
             value["metrics"] = []
             totals = store.totals(service.key, now)
             for kind in config.rows:
+                if native_only and kind not in ("tokens", "cost"):
+                    continue
                 if kind in ("rate", "change", "trend"):
-                    value["metrics"].extend(snapshot(service.title, service.symbol, usage,
+                    row_usage = usage if kind == "rate" else counter
+                    value["metrics"].extend(snapshot(service.title, service.symbol, row_usage,
                         fetched_at, summary, replace(config, rows=(kind,)))["metrics"])
                     continue
-                if kind == "remaining" and usage is not None:
+                if kind == "remaining" and usage is not None and usage.percentage is not None:
                     value["metrics"].append({"title": "残量" if ja else "Remaining",
                         "formattedValue": "{:g}%".format(max(0, 100 - usage.percentage))})
                     continue
@@ -49,8 +58,15 @@ def render(home, output_directory, state_directory, now=None):
             if usage is not None and (not success or now - fetched_at > 180):
                 value["metrics"].append({"title": "状態" if ja else "Status",
                     "formattedValue": "取得失敗・前回値" if ja else "Stale / last known value"})
-            # Native activity must never refresh the quota's timestamp.
-            if fetched_at is None:
+            if native_only:
+                visible = [kind for kind in config.rows if kind in totals]
+                if visible:
+                    first = visible[0]
+                    today = totals[first]["today"]
+                    value["metricsBarValue"] = ("{:,.0f}" if first == "tokens" else "${:,.4f}").format(today)
+                last = max((item["last_received"] for item in totals.values()), default=0)
+                value["lastUpdatedDate"] = iso_timestamp(last)
+            elif fetched_at is None:
                 value["lastUpdatedDate"] = iso_timestamp(0)
             atomic_write_json(output_directory / service.filename, value)
         history.prune(now - MAX_TREND_PERIOD_SECONDS - 86400)
@@ -72,7 +88,7 @@ def make_server(home: Path, output_directory: Path, state_directory: Path, port=
                 return
             with TelemetryStore(state_directory) as store:
                 native = {}
-                for service in services(home):
+                for service in services(home, state_directory):
                     values = store.totals(service.key, time.time())
                     native[service.key] = max((item["last_received"] for item in values.values()), default=None)
                 self.reply(200, dict(store.health(), status="ok", native_last_received=native))

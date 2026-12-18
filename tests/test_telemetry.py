@@ -13,7 +13,8 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-from app import run_once
+from app import main, run_once
+from claude_accounts import config_id
 from cache import CacheResult
 from config import DisplayConfig, save_display_config
 from diagnostics import pipeline_diagnostics
@@ -58,6 +59,89 @@ class TelemetryTests(unittest.TestCase):
     def quota(self, usage, fetched=None, error=None, profile="claude-code-a"):
         return {"resourceMetrics": [quota_resource(services(self.root)[0], profile,
                 CacheResult(usage, fetched if fetched is not None else self.now - 1, error), self.now)]}
+
+    def test_multiple_claude_accounts_collect_render_and_fail_independently(self):
+        directory = self.root / ".claude-work"
+        directory.mkdir()
+        identifier = config_id(directory)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["--state-dir", str(self.state), "claude", "add",
+                                   "work", str(directory)]), 0)
+
+        def keychain(command, **kwargs):
+            service = command[command.index("-s") + 1]
+            token = {"Claude Code-credentials": "one",
+                     "Claude Code-credentials-" + identifier: "two"}[service]
+            return mock.Mock(stdout=json.dumps({"accessToken": token, "organizationUuid": "same"}))
+
+        def publish(payload, endpoint):
+            self.assertNotIn(str(directory), json.dumps(payload))
+            self.assertNotIn("work", json.dumps(payload))
+            self.ingest(payload)
+
+        def collect():
+            catalog = services(self.root, self.state)[:2]
+            with mock.patch("app.services", return_value=catalog), mock.patch(
+                    "app.export_metrics", side_effect=publish), mock.patch(
+                    "app.time.time", return_value=self.now):
+                run_once(self.root, self.state, 0)
+            render(self.root, self.output, self.state, self.now)
+            return [json.loads((self.output / service.filename).read_text()) for service in catalog]
+
+        for value, tag in [(11, None), (22, identifier)]:
+            payload = native_payload("claude_code.token.usage", value, self.now)
+            if tag:
+                payload["resourceMetrics"][0]["resource"]["attributes"] += attributes(
+                    {"runcat.claude_config": tag})
+            self.ingest(payload)
+        with mock.patch("providers.claude.subprocess.run", side_effect=keychain) as lookup, mock.patch(
+                "services.fetch_claude_usage", side_effect=lambda c: Usage(
+                    {"one": 10, "two": 80}[c["accessToken"]], used_amount=2)):
+            default, work = collect()
+            self.assertEqual(lookup.call_count, 2)
+        self.assertEqual(len(list((self.state / "cache").glob("*.json"))), 2)
+        self.assertEqual(default["metricsBarValue"], "10%")
+        self.assertEqual(work["metricsBarValue"], "80%")
+        for card, amount in [(default, "11"), (work, "22")]:
+            tokens = next(row for row in card["metrics"] if "Tokens" in row["title"])
+            self.assertTrue(tokens["formattedValue"].endswith(" / " + amount))
+        self.now += 60
+        with mock.patch("services.load_claude_credential", side_effect=[
+                {"accessToken": "one", "organizationUuid": "same"}, OSError("locked")]), mock.patch(
+                "services.fetch_claude_usage", return_value=Usage(15)), contextlib.redirect_stderr(io.StringIO()):
+            default, work = collect()
+        self.assertEqual(default["metricsBarValue"], "15%")
+        self.assertEqual(work["metricsBarValue"], "80%")
+        self.assertIn("Stale", str(work["metrics"]))
+
+    def test_telemetry_only_profile_uses_native_timestamp_and_selected_metric(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            main(["--state-dir", str(self.state), "claude", "set", "--source", "telemetry"])
+        save_display_config(self.state, DisplayConfig(rows=("rate", "cost", "tokens")))
+        self.ingest(self.quota(Usage(85)))
+        self.ingest(native_payload("claude_code.cost.usage", .25, self.now))
+        self.ingest(native_payload("claude_code.token.usage", 55, self.now))
+        render(self.root, self.output, self.state, self.now)
+        card = json.loads((self.output / "claude-code.json").read_text())
+        self.assertEqual(card["metricsBarValue"], "$0.2500")
+        self.assertEqual(len(card["metrics"]), 2)
+        self.assertNotIn("85%", str(card))
+        self.assertNotIn("1970", card["lastUpdatedDate"])
+        with mock.patch("app.services", return_value=services(self.root, self.state)[:1]), mock.patch(
+                "app.export_metrics") as export:
+            self.assertEqual(run_once(self.root, self.state, 0), 0)
+            export.assert_not_called()
+
+    def test_rolling_window_and_monthly_spend_keep_separate_units(self):
+        for amount in (4, 9):
+            self.now += 60
+            self.ingest(self.quota(Usage(35, windows=(UsageWindow("five_hour", 35),),
+                                         monthly=MonthlyUsage(True, None, amount, None, "USD", 2))))
+            render(self.root, self.output, self.state, self.now)
+        card = json.loads((self.output / "claude-code.json").read_text())
+        self.assertEqual(card["metricsBarValue"], "35%")
+        self.assertEqual(card["metrics"][1]["formattedValue"], "$9.00")
+        self.assertTrue(card["metrics"][2]["formattedValue"].endswith(" / $5.00"))
 
     def test_plan_round_trip_preserves_windows_monthly_amounts_and_timestamp(self):
         usage = Usage(60, windows=(UsageWindow("five_hour", 60), UsageWindow("seven_day", 25)),
@@ -217,6 +301,10 @@ class CollectorIntegrationTests(unittest.TestCase):
     def test_collector_fans_out_quota_and_native_metrics_to_two_sinks(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            for i in range(2):
+                state = root / str(i) / "state"
+                state.mkdir(parents=True)
+                (state / "claude-accounts.json").write_text('{"work":"1234abcd"}')
             servers = [make_server(root, root / str(i) / "output", root / str(i) / "state", 0) for i in range(2)]
             threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in servers]
             for thread in threads:
@@ -228,7 +316,8 @@ class CollectorIntegrationTests(unittest.TestCase):
                 "receivers": {"otlp": {"protocols": {"http": {"endpoint": "127.0.0.1:{}".format(port)}}}},
                 "processors": {"batch": {"timeout": "100ms"}},
                 "exporters": {"otlp_http/sink{}".format(i): {"endpoint": "http://127.0.0.1:{}".format(s.server_port), "encoding": "json", "compression": "none"} for i, s in enumerate(servers)},
-                "service": {"pipelines": {"metrics": {"receivers": ["otlp"], "processors": ["batch"], "exporters": ["otlp_http/sink0", "otlp_http/sink1"]}}},
+                # Avoid competing with the installed Collector on localhost:8888.
+                "service": {"telemetry": {"metrics": {"level": "none"}}, "pipelines": {"metrics": {"receivers": ["otlp"], "processors": ["batch"], "exporters": ["otlp_http/sink0", "otlp_http/sink1"]}}},
             }
             path = root / "collector.json"
             path.write_text(json.dumps(config))
@@ -248,12 +337,19 @@ class CollectorIntegrationTests(unittest.TestCase):
                     now = time.time()
                     resource = quota_resource(services(root)[0], "claude-code", CacheResult(Usage(37), now, None), now)
                     payload = native_payload("claude_code.token.usage", 321, now)
-                    payload["resourceMetrics"].append(resource)
+                    work = services(root, root / "0/state")[1]
+                    work_tokens = native_payload("claude_code.token.usage", 456, now)["resourceMetrics"][0]
+                    work_tokens["resource"]["attributes"] += attributes({"runcat.claude_config": "1234abcd"})
+                    payload["resourceMetrics"].extend([
+                        resource, work_tokens,
+                        quota_resource(work, "work-profile", CacheResult(Usage(59), now, None), now),
+                    ])
                     with mock.patch.dict(os.environ, {}, clear=True):
                         export_metrics(payload, "http://127.0.0.1:{}/v1/metrics".format(port))
                     for i in range(2):
                         output = root / str(i) / "output/claude-code.json"
-                        while not output.exists():
+                        extra = output.with_name("claude-code-work.json")
+                        while not extra.exists():
                             if time.monotonic() >= deadline:
                                 log.seek(0)
                                 self.fail(log.read())
@@ -261,6 +357,9 @@ class CollectorIntegrationTests(unittest.TestCase):
                         value = json.loads(output.read_text())
                         self.assertEqual(value["metricsBarValue"], "37%")
                         self.assertTrue(any("321" in row["formattedValue"] for row in value["metrics"]))
+                        work_value = json.loads(extra.read_text())
+                        self.assertEqual(work_value["metricsBarValue"], "59%")
+                        self.assertTrue(any("456" in row["formattedValue"] for row in work_value["metrics"]))
                 finally:
                     process.terminate()
                     process.wait(timeout=10)

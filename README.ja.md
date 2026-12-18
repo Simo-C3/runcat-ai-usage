@@ -92,6 +92,62 @@ RunCat側で必要な設定はこのファイル選択だけです。必要に�
 手動インストールの更新時は、新しいコードで `./scripts/install.sh` をもう一度
 実行してください。
 
+## Claude Codeのアカウントと取得方法
+
+既定の `~/.claude` は `claude-code.json` に表示されます。追加アカウントは
+ログインに使った `CLAUDE_CONFIG_DIR` と同じ絶対パスで登録します。
+ソースから使う場合は `runcat-ai-usage` を `python3 src/runcat_ai_usage.py` に読み替えてください。
+
+```sh
+runcat-ai-usage claude set --title 個人 --plan Pro
+runcat-ai-usage claude add work "$HOME/.claude-work" --title 仕事 --plan Team
+runcat-ai-usage claude add project "$HOME/.claude-project" --source telemetry
+runcat-ai-usage claude list
+```
+
+次の更新後、RunCat Neoに `~/RunCatMetrics/claude-code-work.json` などを追加します。
+登録名は英小文字・数字・ハイフン・アンダースコアで最大48文字、先頭は英数字です。
+`--title` と `--plan` は任意の表示ラベルで、プラン名による機能制限はありません。
+`claude set work --plan ""` でラベルを消せます。名前を省略した `set` は既定の設定を変えます。
+
+| `--source` | 取得できる情報 |
+| --- | --- |
+| `oauth`（従来の既定値） | macOS Keychainを使用。取得できた時間枠、モデル別の枠、月次利用額を表示。非公開の使用量エンドポイントに依存 |
+| `statusline` | Claude Codeがステータスラインに渡す使用率、またはゲートウェイの支出情報。下記の連携が必要 |
+| `telemetry` | Claude CodeがOTelで送信したトークン数・推定費用のみ。APIキーやクラウド経由の利用でも実績が届けば表示可能 |
+
+後者2つはこのツールがClaudeの認証情報を読みません。組織全体の請求情報は取得しません。
+金額だけが分かる場合は金額を表示し、上限や使用率を推測しません。
+
+### ステータスラインを使う
+
+`runcat-ai-usage claude set work --source statusline` を実行し、
+対象のClaude Codeの `settings.json` に次の設定を追加します。実行ファイルは必要に応じて絶対パスにしてください。
+
+```json
+{"statusLine":{"type":"command","command":"runcat-ai-usage claude statusline work"}}
+```
+
+既存のステータスラインがある場合は、既存スクリプトで読み取った入力JSONを
+`runcat-ai-usage claude statusline work --quiet` の標準入力にも渡すと表示を維持できます。
+既定のアカウントには `work` を付けません。
+[Claude Codeの公式仕様](https://code.claude.com/docs/en/statusline)にある
+`rate_limits` が届く環境で利用できます。最初の応答前やアイドル時には更新されません。
+最終受信から3分を過ぎた値には前回値と表示します。
+
+### トークンと推定費用を分ける
+
+追加アカウントごとに次を実行し、Claude Codeを再起動します。以前にOTelを設定した場合も再設定してください。
+
+```sh
+CLAUDE_CONFIG_DIR="$HOME/.claude-project" runcat-ai-usage agents setup claude
+```
+
+識別子がない実績は既定アカウントに集計され、過去の実績は再分類されません。
+`telemetry` では表示設定の `tokens` と `cost` のうち、データがある先頭の項目の当日合計をバーに表示します。
+`runcat-ai-usage claude remove project` で登録を解除できます。
+既存のJSON・履歴・Claude側の設定は残るため、不要になった送信設定は別途解除してください。
+
 ## 表示内容
 
 | 項目 | 内容 |
