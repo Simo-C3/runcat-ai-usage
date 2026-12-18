@@ -26,6 +26,18 @@ class CacheResult:
     error: Optional[Exception]
 
 
+def read_sample(path: Path, now: float) -> Optional[CacheResult]:
+    """Publish a recent push sample with its original timestamp, even on retries."""
+    data = read_object(path) or {}
+    stamp = number(data.get("fetched_at"))
+    if stamp is None or stamp <= 0 or not -60 <= now - stamp <= 180:
+        return None
+    usage = _cached_value(data)
+    if usage is not None:
+        usage = usage.active_at(now)
+    return CacheResult(usage, stamp, None) if usage is not None else None
+
+
 def cached_usage(
     path: Path,
     fetcher: Callable[[], Usage],
@@ -64,5 +76,5 @@ def _cached_value(cache: dict) -> Optional[Usage]:
         return None
     try:
         return Usage.from_dict(value)
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None

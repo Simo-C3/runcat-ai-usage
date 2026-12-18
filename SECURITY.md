@@ -10,7 +10,13 @@ files, or logs.
 file with mode 0600. Any secrets already stored in that configuration remain in
 the backup. Backups are retained on uninstall, including with `--purge`.
 
-- Claude Code: macOS Keychain item `Claude Code-credentials`
+- Claude Code OAuth mode uses macOS Keychain item `Claude Code-credentials`
+  with a directory hash suffix for custom configuration directories. The
+  statusline and telemetry modes skip Claude credential lookup. The status
+  line command saves only parsed usage values, reset times and a timestamp.
+  New registrations default to the status line. The existing OAuth path is
+  unofficial and subject to [Anthropic's credential use rules](https://code.claude.com/docs/en/legal-and-compliance). Display names
+  and plan labels are local to the registry, snapshots and diagnostics.
 - Codex: `~/.codex/auth.json`
 - GitHub Copilot: the active `gh` authentication
 

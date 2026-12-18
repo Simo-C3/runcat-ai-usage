@@ -29,6 +29,8 @@ Collectorはネイティブのprotobuf/JSONを受信し、RunCatアダプター�
 | `src/app.py` | CLI解析と1回分の更新処理 |
 | `src/agent_setup.py` | エージェントのOTel設定・バックアップ・設定確認・CLI起動 |
 | `src/diagnostics.py` | 自動更新の状態診断と復旧手順の案内 |
+| `src/profiles.py` | プロファイルの識別・表示名・取得方法の検証と永続化 |
+| `src/claude_accounts.py` | Claude Code追加アカウントの登録・設定ディレクトリの識別 |
 | `src/config.py` | 表示設定の検証・永続化 |
 | `src/providers/` | サービス別の認証・取得・レスポンス解析 |
 | `src/cache.py` | API結果のキャッシュ |

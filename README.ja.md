@@ -92,6 +92,78 @@ RunCat側で必要な設定はこのファイル選択だけです。必要に�
 手動インストールの更新時は、新しいコードで `./scripts/install.sh` をもう一度
 実行してください。
 
+## Claude Codeのアカウントと取得方法
+
+既定の `~/.claude` は `claude-code.json` に表示されます。追加アカウントは
+ログインに使った `CLAUDE_CONFIG_DIR` と同じ絶対パスで登録します。
+ソースから使う場合は `runcat-ai-usage` を `python3 src/runcat_ai_usage.py` に読み替えてください。
+
+```sh
+runcat-ai-usage claude set --title 個人 --plan Pro
+runcat-ai-usage claude add work "$HOME/.claude-work" --title 仕事 --plan Max
+runcat-ai-usage claude add project "$HOME/.claude-project" --source telemetry
+runcat-ai-usage claude list
+```
+
+新規の `claude add` は `statusline` を使います。下記のステータスライン設定も必要です。
+既定のログインと以前に登録したアカウントの取得方法は変わりません。
+設定後の次の更新時に、RunCat Neoに `~/RunCatMetrics/claude-code-work.json` などを追加します。
+追加JSONと同名のファイルがすでにある場合や、出力後に編集した場合は上書きしません。
+既存ファイルを別名に移動すると次回の更新で生成します。
+登録名は英小文字・数字・ハイフン・アンダースコアで最大48文字、先頭は英数字です。
+`--title` と `--plan` は任意の表示ラベルで、プラン名による機能制限はありません。
+`claude set work --plan ""` でラベルを消せます。名前を省略した `set` は既定の設定を変えます。
+
+| `--source` | 取得できる情報 |
+| --- | --- |
+| `oauth`（既定のログインで従来から使用） | macOS Keychainを使用。取得できた時間枠、モデル別の枠、月次利用額を表示。非公開の使用量エンドポイントに依存 |
+| `statusline` | Claude Codeがステータスラインに渡す使用率、またはゲートウェイの支出情報。下記の連携が必要 |
+| `telemetry` | Claude CodeがOTelで送信したトークン数・推定費用のみ。APIキーやクラウド経由の利用でも実績が届けば表示可能 |
+
+`statusline` と `telemetry` ではこのツールが対象のClaude認証情報を読みません。
+OAuth方式は公式にサポートされた外部連携ではありません。[Anthropicの認証情報の利用条件](https://code.claude.com/docs/en/legal-and-compliance)を確認してください。
+既定のログインも `runcat-ai-usage claude set --source statusline` または `runcat-ai-usage claude set --source telemetry` で切り替えられます。
+組織全体の請求情報は取得しません。
+金額だけが分かる場合は金額を表示し、上限や使用率を推測しません。
+
+### ステータスラインを使う
+
+`runcat-ai-usage claude set work --source statusline` を実行し、
+対象のClaude Codeの `settings.json` に次の設定を追加します。実行ファイルは必要に応じて絶対パスにしてください。
+
+```json
+{"statusLine":{"type":"command","command":"runcat-ai-usage claude statusline work"}}
+```
+
+カスタム保存先を使う場合は、`claude add` または `claude set --source statusline` が表示するJSONを使ってください。
+`--state-dir` に保存先の絶対パスが入ります。
+
+既存のステータスラインがある場合は、既存スクリプトで読み取った入力JSONを
+`runcat-ai-usage claude statusline work --quiet` の標準入力にも渡すと表示を維持できます。
+追加アカウントでは、登録した絶対パスを `CLAUDE_CONFIG_DIR` に設定してClaude Codeを起動してください。
+登録先と実行中のディレクトリが異なる場合は入力を保存しません。既定のアカウントには `work` を付けません。
+[Claude Codeの公式仕様](https://code.claude.com/docs/en/statusline)にある
+`rate_limits` が届く環境（Pro・Max・Ultra、または支出上限のあるClaude apps gateway）で利用できます。
+TeamやEnterpriseを含め、利用枠が届かない場合は `telemetry` でトークン数や推定費用を確認できます。
+`resets_at` を過ぎた枠は次の表示更新で除外されます。最初の応答前やアイドル時には更新されません。
+最終受信から3分を過ぎた値には前回値と表示します。
+
+### トークンと推定費用を分ける
+
+追加アカウントごとに次を実行し、Claude Codeを再起動します。以前にOTelを設定した場合も再設定してください。
+
+```sh
+CLAUDE_CONFIG_DIR="$HOME/.claude-project" runcat-ai-usage agents setup claude
+```
+
+設定ファイルや設定ディレクトリがシンボリックリンクの場合は、[共有設定での起動手順](docs/otel.md)に従い
+`agents run claude` を利用してください。
+
+識別子がない実績は既定アカウントに集計され、過去の実績は再分類されません。
+`telemetry` では表示設定の `tokens` と `cost` のうち、データがある先頭の項目の当日合計をバーに表示します。
+`runcat-ai-usage claude remove project` で登録を解除できます。
+既存のJSON・履歴・Claude側の設定は残るため、不要になった送信設定は別途解除してください。
+
 ## 表示内容
 
 | 項目 | 内容 |
@@ -212,6 +284,10 @@ runcat-ai-usage-uninstall --purge
 # または: ./scripts/uninstall.sh --purge
 ```
 
+通常のアンインストール後でも、Formulaの削除前なら `--purge` を実行できます。
+登録解除済みのアカウントも含め、最後の出力記録と一致したJSONだけを削除します。出力先やファイルがリンクの場合は保持します。
+カスタム保存先では、インストーラーが絶対パスで新規作成し、同一性を確認できたディレクトリ内の所定のファイルだけを削除します。
+既存の保存先やリンクは保持します。残った場所が表示されたら[データ保存](docs/data-storage.md)を参照してください。
 RunCat Neoに追加したCustom Metrics Sourceは別途削除してください。
 
 `--purge` でも各エージェントのOTel設定・バックアップ・Copilot用ランチャーは残ります。

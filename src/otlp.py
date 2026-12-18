@@ -33,6 +33,9 @@ def finite(value):
 
 def quota_resource(service: Service, profile: str, result: CacheResult, now: float):
     metrics = []
+    # Status line quotas are evaluated at collection time as individual windows
+    # expire. The fetched_at gauge retains the original observation time.
+    evaluated_at = now if service.profile.source == "statusline" else result.fetched_at
 
     def gauge(name, value, window="primary", unit="1", metadata=None, stamp=None):
         if value is None:
@@ -42,7 +45,7 @@ def quota_resource(service: Service, profile: str, result: CacheResult, now: flo
             "unit": unit,
             "gauge": {"dataPoints": [{
                 "attributes": attributes(dict(metadata or {}, window=window)),
-                "timeUnixNano": str(round((stamp if stamp is not None else result.fetched_at) * 1e9)),
+                "timeUnixNano": str(round((stamp if stamp is not None else evaluated_at) * 1e9)),
                 "asDouble": finite(value),
             }]},
         })
@@ -67,7 +70,9 @@ def quota_resource(service: Service, profile: str, result: CacheResult, now: flo
         metadata = {"amount_kind": usage.amount_kind, "unit": usage.unit,
                     "currency": usage.currency, "decimal_places": usage.decimal_places}
         window_values("primary", usage.percentage, usage.used_amount, usage.limit_amount, metadata)
+        gauge("resets_at", usage.resets_at, unit="s")
         for window in usage.windows:
+            gauge("resets_at", window.resets_at, window.key, "s")
             window_values(window.key, window.percentage, None, None, {})
         if usage.monthly is not None:
             monthly = usage.monthly
@@ -75,9 +80,14 @@ def quota_resource(service: Service, profile: str, result: CacheResult, now: flo
             window_values("monthly", monthly.percentage, monthly.used_amount, monthly.limit_amount,
                           {"currency": monthly.currency, "decimal_places": monthly.decimal_places,
                            "amount_kind": "currency"})
+    resource = {"service.name": "runcat-ai-usage-quota",
+                "ai.provider": service.provider, "runcat.profile": profile}
+    if service.profile.identifier:
+        resource[service.config_attribute] = service.profile.identifier
+    if service.profile.source == "statusline":
+        resource["runcat.source"] = "statusline"
     return {
-        "resource": {"attributes": attributes({"service.name": "runcat-ai-usage-quota",
-                     "ai.provider": service.key, "runcat.profile": profile})},
+        "resource": {"attributes": attributes(resource)},
         "scopeMetrics": [{"scope": {"name": SCOPE}, "metrics": metrics}],
     }
 

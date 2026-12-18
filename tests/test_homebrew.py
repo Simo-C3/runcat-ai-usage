@@ -118,6 +118,23 @@ class HomebrewInstallationTests(unittest.TestCase):
             collector_agent = plistlib.loads(collector_path.read_bytes())
             self.assertEqual(collector_agent["EnvironmentVariables"]["RUNCAT_REMOTE_OTLP_ENDPOINT"], "https://example.invalid")
 
+    @unittest.skipUnless(sys.platform == "darwin", "requires macOS")
+    def test_custom_state_purged_using_installed_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            state = home / "Custom State"
+            stub = home / "launchctl"
+            stub.write_text("#!/bin/sh\nexit 0\n")
+            stub.chmod(0o755)
+            env = {"HOME": directory, "PATH": directory + ":" + os.environ["PATH"],
+                   "RUNCAT_AI_USAGE_PYTHON": sys.executable, "RUNCAT_AI_USAGE_COLLECTOR": str(stub)}
+            subprocess.run(["sh", str(INSTALLER), "--no-open"], check=True, capture_output=True,
+                           env=dict(env, RUNCAT_AI_USAGE_STATE_DIR=str(state)), timeout=60)
+            (state / "history.db").touch()
+            subprocess.run(["sh", str(INSTALLER.with_name("uninstall.sh")), "--purge"],
+                           check=True, capture_output=True, env=env, timeout=60)
+            self.assertFalse(state.exists())
+
     def test_installer_rejects_unknown_option_before_writes(self):
         with tempfile.TemporaryDirectory() as directory:
             environment = os.environ.copy()
