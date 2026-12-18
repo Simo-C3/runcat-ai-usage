@@ -193,6 +193,7 @@ for suffix, program, args in (
     with worker_path.open("wb") as output:
         plistlib.dump(worker, output)
 PY
+rm -f "$SUPPORT_ROOT/uninstalled-monitor.plist"
 
 rm -rf "$APP"
 mv "$STAGING_APP" "$APP"

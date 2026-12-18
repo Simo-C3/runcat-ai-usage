@@ -36,14 +36,18 @@ class UninstallTests(unittest.TestCase):
             link = output / "claude-code-link.json"
             link.unlink()
             link.symlink_to(output / "claude-code-work.json")
+            agent = home / "Library/LaunchAgents/dev.runcat.ai-usage.plist"
+            agent.parent.mkdir(parents=True, exist_ok=True)
+            agent.write_bytes(plistlib.dumps({"EnvironmentVariables": {
+                "RUNCAT_AI_USAGE_OUTPUT_DIR": str(output)}}))
+            (output / "codex.json").write_text("edited")
             for options in ([], ["--purge"]):
-                agent = home / "Library/LaunchAgents/dev.runcat.ai-usage.plist"
-                agent.parent.mkdir(parents=True, exist_ok=True)
-                agent.write_bytes(plistlib.dumps({"EnvironmentVariables": {
-                    "RUNCAT_AI_USAGE_OUTPUT_DIR": str(output)}}))
                 subprocess.run(["/bin/sh", str(script), *options], env=env, check=True, capture_output=True)
                 for name in ("old", "work"):
                     self.assertEqual((output / f"claude-code-{name}.json").exists(), not options)
+                self.assertFalse(agent.exists())
+                self.assertEqual((output / "github-copilot.json").exists(), not options)
+                self.assertEqual((output / "codex.json").read_text(), "edited")
                 self.assertEqual(state.exists(), not options)
                 self.assertEqual(edited.read_text(), "user content")
                 self.assertEqual(other.read_text(), "unrelated")
@@ -150,3 +154,32 @@ class CustomStateTests(unittest.TestCase):
         history.touch()
         self.assertIn(str(self.state), self.uninstall("--purge").stderr)
         self.assertTrue(history.exists())
+
+    def test_purge_skips_linked_output_even_with_matching_digests(self):
+        self.prepare()
+        output = self.home / "RunCatMetrics"
+        target = self.home / "elsewhere"
+        REGISTRY.save(self.state, {"work": Profile("0123abcd", source="telemetry")})
+        render(self.home, output, self.state)
+        output.rename(target)
+        output.symlink_to(target)
+        self.assertIn(str(output), self.uninstall("--purge").stderr)
+        for name in ("codex.json", "claude-code-work.json"):
+            self.assertTrue((target / name).is_file())
+
+    def test_purge_after_uninstall_uses_saved_paths(self):
+        self.prepare()
+        agent = self.home / "Library/LaunchAgents/dev.runcat.ai-usage.plist"
+        agent.parent.mkdir(parents=True)
+        agent.write_bytes(plistlib.dumps({"EnvironmentVariables": {
+            "RUNCAT_AI_USAGE_STATE_DIR": self.env.pop("RUNCAT_AI_USAGE_STATE_DIR")}}))
+        (self.state / "history.db").touch()
+        default = self.support / "state"
+        default.mkdir()
+        self.uninstall()
+        self.assertFalse(agent.exists())
+        self.assertTrue(self.state.exists())
+        self.uninstall("--purge")
+        self.assertTrue(default.exists())
+        self.assertFalse((self.support / "uninstalled-monitor.plist").exists())
+        self.assertFalse(self.state.exists())

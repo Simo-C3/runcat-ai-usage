@@ -102,6 +102,35 @@ def purge_custom(state, marker):
     marker.unlink()
 
 
+def purge_snapshots(output, recorded):
+    try:
+        root = os.open(output, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return
+    except OSError as error:
+        print(f"Kept output directory: {error}", file=sys.stderr)
+        return
+    try:
+        for name in os.listdir(root):
+            if not re.fullmatch(r"(?:codex|github-copilot|claude-code(?:-[a-z0-9][a-z0-9_-]{0,47})?)\.json", name):
+                continue
+            try:
+                info = os.stat(name, dir_fd=root, follow_symlinks=False)
+                if name not in recorded or not stat.S_ISREG(info.st_mode):
+                    print(f"Kept unverified snapshot: {output / name}", file=sys.stderr)
+                    continue
+                with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=root), "rb") as source:
+                    digest = hashlib.sha256(source.read()).hexdigest()
+                if digest == recorded[name]:
+                    os.unlink(name, dir_fd=root)
+                else:
+                    print(f"Kept edited snapshot: {output / name}", file=sys.stderr)
+            except OSError as error:
+                print(f"Kept snapshot: {error}", file=sys.stderr)
+    finally:
+        os.close(root)
+
+
 def purge(support, agent):
     try:
         with agent.open("rb") as source:
@@ -115,12 +144,7 @@ def purge(support, agent):
     output = directory("RUNCAT_AI_USAGE_OUTPUT_DIR", Path.home() / "RunCatMetrics")
     state = directory("RUNCAT_AI_USAGE_STATE_DIR", support / "state")
     recorded = {} if state.is_symlink() else read_record(state / "profile-snapshots.json")
-    for path in output.glob("claude-code-*.json"):
-        if path.name in recorded and not path.is_symlink() and path.is_file():
-            if hashlib.sha256(path.read_bytes()).hexdigest() == recorded[path.name]:
-                path.unlink()
-    for name in ("claude-code.json", "codex.json", "github-copilot.json"):
-        (output / name).unlink(missing_ok=True)
+    purge_snapshots(output, recorded)
     if state == support / "state" and not state.is_symlink():
         if state.is_dir():
             shutil.rmtree(state)

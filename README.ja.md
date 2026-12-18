@@ -135,6 +135,9 @@ OAuth方式は公式にサポートされた外部連携ではありません。
 {"statusLine":{"type":"command","command":"runcat-ai-usage claude statusline work"}}
 ```
 
+カスタム保存先を使う場合は、`claude add` または `claude set --source statusline` が表示するJSONを使ってください。
+`--state-dir` に保存先の絶対パスが入ります。
+
 既存のステータスラインがある場合は、既存スクリプトで読み取った入力JSONを
 `runcat-ai-usage claude statusline work --quiet` の標準入力にも渡すと表示を維持できます。
 追加アカウントでは、登録した絶対パスを `CLAUDE_CONFIG_DIR` に設定してClaude Codeを起動してください。
@@ -281,7 +284,8 @@ runcat-ai-usage-uninstall --purge
 # または: ./scripts/uninstall.sh --purge
 ```
 
-追加アカウントのJSONは登録解除後も、最後に生成した内容と一致するものだけを `--purge` で削除します。
+通常のアンインストール後でも、Formulaの削除前なら `--purge` を実行できます。
+登録解除済みのアカウントも含め、最後の出力記録と一致したJSONだけを削除します。出力先やファイルがリンクの場合は保持します。
 カスタム保存先では、インストーラーが絶対パスで新規作成し、同一性を確認できたディレクトリ内の所定のファイルだけを削除します。
 既存の保存先やリンクは保持します。残った場所が表示されたら[データ保存](docs/data-storage.md)を参照してください。
 RunCat Neoに追加したCustom Metrics Sourceは別途削除してください。

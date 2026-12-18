@@ -1,6 +1,8 @@
 import hashlib
+import io
 import json
 import os
+import shlex
 import tempfile
 import unittest
 from pathlib import Path
@@ -93,3 +95,17 @@ class ClaudeAccountTests(unittest.TestCase):
             target.write_text('{"env":{"OTEL_RESOURCE_ATTRIBUTES":"team=dev"}}')
             self.assertEqual(self.cli("agents", "run", "claude"), 1)
             run.assert_not_called()
+
+    def test_statusline_hint_preserves_custom_directory_in_json_and_shell(self):
+        self.state = self.home / """Team's "usage" $HOME"""
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(self.cli("claude", "add", "work", self.directory), 0)
+        command = json.loads(out.getvalue().splitlines()[-1])["statusLine"]["command"]
+        argv = shlex.split(command)
+        self.assertEqual(argv, ["runcat-ai-usage", "--state-dir", str(self.state),
+                                "claude", "statusline", "work"])
+        sample = '{"rate_limits":{"five_hour":{"used_percentage":12}}}'
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.directory)}), \
+                mock.patch("sys.stdin", io.StringIO(sample)):
+            self.assertEqual(main(argv[1:]), 0)
+        self.assertTrue((self.state / "statusline" / f"claude-code-{self.identifier}.json").exists())

@@ -155,6 +155,9 @@ to that profile’s Claude Code settings. Use an absolute executable path if nee
 {"statusLine":{"type":"command","command":"runcat-ai-usage claude statusline work"}}
 ```
 
+For a custom state directory, use the JSON printed by `claude add` or
+`claude set --source statusline`. It includes the absolute `--state-dir` path.
+
 To keep an existing status line, have its script pass a copy of its input JSON
 to `runcat-ai-usage claude statusline work --quiet`. Omit `work` for the default
 login. Launch Claude Code with the registered absolute `CLAUDE_CONFIG_DIR`.
@@ -335,8 +338,9 @@ runcat-ai-usage-uninstall --purge
 
 Remove the three Custom Metrics sources from RunCat Neo separately.
 
-For additional accounts, `--purge` removes snapshots matching the last generated
-content, including snapshots from removed profiles. Edited files are kept.
+A normal uninstall retains the monitor configuration for a later `--purge`.
+Only snapshots matching the last recorded hash are removed, including those
+from removed profiles. Linked output directories and files are skipped.
 For a custom state directory, automatic cleanup requires an absolute path and
 a directory created by the installer. Only reserved RunCat filenames in verified
 directories are removed. Pre-existing directories, links and unrecognized files

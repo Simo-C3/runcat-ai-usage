@@ -74,12 +74,11 @@ def render(home, output_directory, state_directory, now=None):
             elif fetched_at is None:
                 value["lastUpdatedDate"] = iso_timestamp(0)
             path = output_directory / service.filename
-            if not service.profile.identifier:
-                atomic_write_json(path, value)
-                continue
             previous = recorded.get(service.filename) or ""
             try:
-                data = atomic_write_json(path, value, expected_digest=previous)
+                # Standard snapshots retain their existing overwrite behavior.
+                expected = previous if service.profile.identifier else None
+                data = atomic_write_json(path, value, expected_digest=expected)
             except FileExistsError as error:
                 print("Skipping {}: {}".format(path, error), file=sys.stderr)
                 continue

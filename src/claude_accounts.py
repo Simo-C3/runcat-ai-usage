@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sys
 import time
 from dataclasses import replace
@@ -99,5 +100,13 @@ def configure(args, home, state_directory):
         print("{} [{}] {}  {}".format(name or "(default)", profile.source,
                                      profile.display_name("Claude Code", name), filename))
     if args.action in ("add", "set") and args.source == "statusline":
-        print("Set Claude Code statusLine.command to: runcat-ai-usage claude statusline {}".format(args.name).strip())
+        command = ["runcat-ai-usage"]
+        if state_directory != home / "Library/Application Support/RunCat AI Usage/state":
+            command.extend(["--state-dir", str(state_directory.absolute())])
+        command.extend(["claude", "statusline"])
+        if args.name:
+            command.append(args.name)
+        print("Claude Code settings.json:")
+        print(json.dumps({"statusLine": {"type": "command", "command": shlex.join(command)}},
+                         ensure_ascii=False))
     return 0
