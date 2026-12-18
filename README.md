@@ -118,11 +118,13 @@ checkout, substitute `python3 src/runcat_ai_usage.py` for `runcat-ai-usage`.
 
 ```sh
 runcat-ai-usage claude set --title Personal --plan Pro
-runcat-ai-usage claude add work "$HOME/.claude-work" --title Work --plan Team
+runcat-ai-usage claude add work "$HOME/.claude-work" --title Work --plan Max
 runcat-ai-usage claude add project "$HOME/.claude-project" --source telemetry
 runcat-ai-usage claude list
 ```
 
+New profiles default to `statusline` and require the status line setup below.
+The default login and existing registrations keep their current source.
 After the next update, add `~/RunCatMetrics/claude-code-work.json` and other
 new files in RunCat Neo. Names accept 1–48 lowercase letters, digits, hyphens
 and underscores, starting with a letter or digit. Titles and plans are optional
@@ -135,7 +137,10 @@ from `set` to change the default profile.
 | `statusline` | Rate limits or gateway spending supplied by Claude Code through the command below |
 | `telemetry` | Tokens and estimated cost emitted by Claude Code, including API or cloud setups that send these metrics |
 
-The last two sources require no Claude credentials in the monitor. A spend
+The last two sources skip Claude credential lookup for that profile. OAuth
+uses an unofficial endpoint. Review [Anthropic’s credential use rules](https://code.claude.com/docs/en/legal-and-compliance).
+To switch the default login, run `runcat-ai-usage claude set --source statusline` or `runcat-ai-usage claude set --source telemetry`.
+A spend
 amount can be shown without a percentage when the limit is unknown. These
 profiles do not retrieve organization-wide bills.
 
@@ -150,7 +155,11 @@ to that profile’s Claude Code settings. Use an absolute executable path if nee
 
 To keep an existing status line, have its script pass a copy of its input JSON
 to `runcat-ai-usage claude statusline work --quiet`. Omit `work` for the default
-login. Availability depends on Claude Code sending [rate_limits](https://code.claude.com/docs/en/statusline).
+login. Launch Claude Code with the registered absolute `CLAUDE_CONFIG_DIR`.
+Mismatched profiles are rejected. Claude Code supplies [rate_limits](https://code.claude.com/docs/en/statusline)
+for Pro, Max, Ultra or a Claude apps gateway with a spend limit. For accounts
+without those fields, including Team or Enterprise, use telemetry for activity.
+Windows are dropped on the first refresh after their reset time.
 Idle sessions may stop updating. Values older than three minutes are marked stale.
 
 ### Tokens and cost
@@ -319,6 +328,9 @@ runcat-ai-usage-uninstall --purge
 ```
 
 Remove the three Custom Metrics sources from RunCat Neo separately.
+
+For additional accounts, `--purge` removes snapshots matching the last generated
+content, including snapshots from removed profiles. Edited files are kept.
 
 Even with `--purge`, native agent OTel settings, backups, and the Copilot launcher
 remain. There is no automatic agent-settings removal command yet. Before

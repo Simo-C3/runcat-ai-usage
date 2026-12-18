@@ -36,7 +36,11 @@ class ClaudeAccountTests(unittest.TestCase):
         self.assertEqual(self.cli("claude", "add", "other", self.directory), 1)
         self.assertEqual(self.cli("claude", "add", "work", self.home), 1)
         self.assertEqual(self.cli("config", "reset"), 0)
-        self.assertEqual(services(self.home, self.state)[1].filename, "claude-code-work.json")
+        default, work = services(self.home, self.state)[:2]
+        self.assertEqual(default.profile.source, "oauth")
+        self.assertEqual(work.filename, "claude-code-work.json")
+        self.assertEqual(work.profile.source, "statusline")
+        self.assertIsNone(work.fetcher)
         self.assertEqual(self.cli("claude", "remove", "work"), 0)
         self.assertEqual(len(services(self.home, self.state)), 3)
 
@@ -60,3 +64,14 @@ class ClaudeAccountTests(unittest.TestCase):
             with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch("os.execve") as run:
                 self.assertEqual(self.cli("agents", "run", "claude"), 0)
                 self.assertEqual(run.call_args.args[2]["OTEL_RESOURCE_ATTRIBUTES"], expected)
+
+    def test_settings_symlink_target_does_not_change_telemetry_identity(self):
+        target = self.home / "dotfiles" / "claude.json"
+        target.parent.mkdir()
+        target.write_text("{}")
+        (self.directory / "settings.json").symlink_to(target)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.directory)}):
+            self.assertEqual(self.cli("agents", "setup", "claude", "--config-path", target), 0)
+            self.assertEqual(self.cli("agents", "status", "claude"), 0)
+        env = json.loads(target.read_text())["env"]
+        self.assertEqual(env["OTEL_RESOURCE_ATTRIBUTES"], "runcat.claude_config=" + self.identifier)

@@ -1,6 +1,6 @@
 import math
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any, Dict, List, Optional, Tuple
 
 
@@ -20,6 +20,7 @@ class UsageWindow:
 
     key: str
     percentage: float
+    resets_at: Optional[float] = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "key", str(self.key))
@@ -61,12 +62,24 @@ class Usage:
     decimal_places: int = 0
     windows: Tuple[UsageWindow, ...] = ()
     monthly: Optional[MonthlyUsage] = None
+    resets_at: Optional[float] = None
 
     def __post_init__(self) -> None:
         if self.percentage is not None:
             object.__setattr__(self, "percentage", max(0.0, min(float(self.percentage), 100.0)))
         elif self.used_amount is None:
             raise ValueError("Usage needs a percentage or an amount")
+
+    def active_at(self, now: float) -> Optional["Usage"]:
+        """Drop expired status line windows without refreshing the observation time."""
+        if self.resets_at is not None and self.resets_at <= now:
+            return None
+        windows = tuple(w for w in self.windows if w.resets_at is None or w.resets_at > now)
+        if windows == self.windows:
+            return self
+        if not windows:
+            return None
+        return replace(self, windows=windows, percentage=max(w.percentage for w in windows))
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -83,6 +96,7 @@ class Usage:
             decimal_places=int(value.get("decimal_places") or 0),
             windows=_usage_windows(value.get("windows")),
             monthly=_monthly_usage(value.get("monthly")),
+            resets_at=number(value.get("resets_at")),
         )
 
 
@@ -117,7 +131,7 @@ def _usage_windows(value: Any) -> Tuple[UsageWindow, ...]:
         percentage = number(item.get("percentage"))
         if not isinstance(key, str) or not key or percentage is None:
             continue
-        windows.append(UsageWindow(key=key, percentage=percentage))
+        windows.append(UsageWindow(key, percentage, number(item.get("resets_at"))))
     return tuple(windows)
 
 

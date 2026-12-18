@@ -33,6 +33,8 @@ def read_sample(path: Path, now: float) -> Optional[CacheResult]:
     if stamp is None or stamp <= 0 or not -60 <= now - stamp <= 180:
         return None
     usage = _cached_value(data)
+    if usage is not None:
+        usage = usage.active_at(now)
     return CacheResult(usage, stamp, None) if usage is not None else None
 
 

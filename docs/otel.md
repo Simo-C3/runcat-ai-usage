@@ -89,6 +89,8 @@ Codexの既存ログ・トレース設定は維持します。
 `~/.local/bin/runcat-copilot` を削除します。通常の `copilot` コマンドには影響しません。
 
 Claudeの `CLAUDE_CONFIG_DIR`、Codexの `CODEX_HOME` に対応します。
+Claudeの `--config-path` は編集先だけを指定します。リンク先を指定する場合も、
+追加アカウントの識別には登録時と同じ `CLAUDE_CONFIG_DIR` を設定してください。
 別のVS CodeプロファイルやInsidersなどには明示的に設定ファイルを指定します。
 
 ```sh

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import sys
 import time
@@ -24,19 +25,31 @@ def config_id(directory: Path) -> str:
     return hashlib.sha256(str(directory).encode()).hexdigest()[:8]
 
 
+def active_directory(home: Path) -> Path:
+    configured = os.environ.get("CLAUDE_CONFIG_DIR")
+    return Path(configured).expanduser().absolute() if configured else home / ".claude"
+
+
+def active_id(home: Path) -> str:
+    directory = active_directory(home)
+    return "" if directory == home / ".claude" else config_id(directory)
+
+
 def add_parser(commands):
     parser = commands.add_parser("claude", help="manage Claude Code profiles")
     actions = parser.add_subparsers(dest="action", required=True)
     add = actions.add_parser("add", help="register a CLAUDE_CONFIG_DIR")
     add.add_argument("name", help="short lowercase label for the RunCat file")
     add.add_argument("directory", type=Path)
+    add.set_defaults(source="statusline")
     edit = actions.add_parser("set", help="change profile settings")
     status = actions.add_parser("statusline", help="read Claude Code status line JSON from stdin")
     status.add_argument("--quiet", action="store_true", help="suppress the status line text")
     for command in (edit, status):
         command.add_argument("name", nargs="?", default="", help="omit for the default profile")
     for command in (add, edit):
-        command.add_argument("--source", choices=REGISTRY.sources)
+        command.add_argument("--source", choices=REGISTRY.sources,
+                             help="new profiles default to statusline; oauth uses an unofficial endpoint")
         command.add_argument("--title", help="local RunCat display name")
         command.add_argument("--plan", help="optional local plan label")
     actions.add_parser("remove", help="stop tracking an account; keep existing files").add_argument("name")
@@ -69,6 +82,8 @@ def configure(args, home, state_directory):
         profile = entries[args.name]
         if profile.source != "statusline":
             raise ValueError("Select --source statusline for this profile first")
+        if profile.identifier != active_id(home):
+            raise ValueError("CLAUDE_CONFIG_DIR does not match this Claude profile")
         now = time.time()
         usage = parse_statusline(json.load(sys.stdin), now)
         if usage is not None:
@@ -83,4 +98,6 @@ def configure(args, home, state_directory):
         filename = "claude-code-{}.json".format(name) if name else "claude-code.json"
         print("{} [{}] {}  {}".format(name or "(default)", profile.source,
                                      profile.display_name("Claude Code", name), filename))
+    if args.action in ("add", "set") and args.source == "statusline":
+        print("Set Claude Code statusLine.command to: runcat-ai-usage claude statusline {}".format(args.name).strip())
     return 0

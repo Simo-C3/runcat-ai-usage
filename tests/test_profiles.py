@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -9,6 +10,8 @@ from unittest import mock
 
 from app import doctor, main, run_once
 from claude_accounts import REGISTRY, config_id
+from cache import read_sample
+from otlp import quota_resource
 from config import DisplayConfig, save_display_config
 from models import Usage
 from providers.claude import claude_profile_key, parse_claude_usage, parse_statusline
@@ -30,6 +33,9 @@ class ProfileTests(unittest.TestCase):
         patch = mock.patch("app.Path.home", return_value=self.home)
         patch.start()
         self.addCleanup(patch.stop)
+        env = mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.work)})
+        env.start()
+        self.addCleanup(env.stop)
 
     def cli(self, *args, payload=None, expected=0):
         out = io.StringIO()
@@ -91,6 +97,61 @@ class ProfileTests(unittest.TestCase):
         card = json.loads((self.output / "claude-code-corp.json").read_text())
         self.assertIn("Stale", str(card["metrics"]))
         self.assertEqual(card["title"], "SecretTeam")
+
+    def test_old_statusline_cannot_publish_to_reused_label_or_default(self):
+        self.cli("add", "work", self.work, "--source", "statusline")
+        self.cli("remove", "work")
+        other = self.home / "other"
+        other.mkdir()
+        self.cli("add", "work", other, "--source", "statusline")
+        self.cli("set", "--source", "statusline")
+        data = {"rate_limits": {"five_hour": {"used_percentage": 80}}}
+        self.cli("statusline", "work", payload=data, expected=1)
+        self.cli("statusline", payload=data, expected=1)
+        self.assertFalse((self.state / "statusline").exists())
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": ""}):
+            self.cli("statusline", "work", payload=data, expected=1)
+            self.assertEqual(self.cli("statusline", payload=data), "80%\n")
+
+    def test_window_expiry_applies_to_both_replay_and_stored_metrics(self):
+        self.cli("add", "work", self.work, "--source", "statusline")
+        service = services(self.home, self.state)[1]
+        self.cli("statusline", "work", payload={"rate_limits": {
+            "five_hour": {"used_percentage": 99, "resets_at": self.now + 5},
+            "seven_day": {"used_percentage": 12, "resets_at": self.now + 20},
+        }})
+        sample = read_sample(service.sample_path, self.now)
+        resource = quota_resource(service, service.state_key(), sample, self.now)
+        with TelemetryStore(self.state) as store:
+            store.ingest({"resourceMetrics": [resource]}, self.now)
+        self.cli("statusline", "work", payload={"rate_limits": {}})
+        for seconds, expected in ((0, "99%"), (5, "12%"), (20, "N/A")):
+            now = self.now + seconds
+            sample = read_sample(service.sample_path, now)
+            if expected == "N/A":
+                self.assertIsNone(sample)
+            else:
+                self.assertEqual(sample.fetched_at, self.now)
+                self.assertEqual(sample.usage.percentage, float(expected[:-1]))
+            render(self.home, self.output, self.state, now)
+            card = json.loads((self.output / service.filename).read_text())
+            self.assertEqual(card["metricsBarValue"], expected)
+            if seconds >= 5:
+                self.assertNotIn("99%", str(card))
+
+    def test_gateway_spend_expires_even_without_new_status_input(self):
+        self.cli("add", "work", self.work, "--source", "statusline")
+        service = services(self.home, self.state)[1]
+        self.cli("statusline", "work", payload={"rate_limits": {
+            "spend_limit": {"used_usd": 12, "resets_at": self.now + 5}}})
+        sample = read_sample(service.sample_path, self.now)
+        resource = quota_resource(service, service.state_key(), sample, self.now)
+        with TelemetryStore(self.state) as store:
+            store.ingest({"resourceMetrics": [resource]}, self.now)
+        self.assertIsNone(read_sample(service.sample_path, self.now + 6))
+        render(self.home, self.output, self.state, self.now + 6)
+        card = json.loads((self.output / service.filename).read_text())
+        self.assertEqual(card["metricsBarValue"], "N/A")
 
     def test_statusline_gateway_and_absent_limits(self):
         self.assertIsNone(parse_statusline({}, self.now))

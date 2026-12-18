@@ -66,7 +66,7 @@ def add_parser(commands):
 
 def config_path(home, agent):
     if agent == "claude":
-        return Path(os.environ.get("CLAUDE_CONFIG_DIR", str(home / ".claude"))).expanduser() / "settings.json"
+        return claude_accounts.active_directory(home) / "settings.json"
     if agent == "codex":
         return Path(os.environ.get("CODEX_HOME", str(home / ".codex"))).expanduser() / "config.toml"
     if agent == "copilot":
@@ -252,7 +252,7 @@ def copilot_launcher():
     return '\n'.join(lines) + '\n'
 
 
-def claude_environment(env, directory):
+def claude_environment(env):
     settings = CLAUDE_ENV.copy()
     key = "OTEL_RESOURCE_ATTRIBUTES"
     existing = env.get(key, "")
@@ -260,20 +260,22 @@ def claude_environment(env, directory):
         raise SetupError("OTEL_RESOURCE_ATTRIBUTES must be a string.")
     items = [part for part in existing.split(",")
              if part and part.partition("=")[0].strip() != claude_accounts.ATTRIBUTE]
-    if directory.absolute() != Path.home() / ".claude":
-        items.append(claude_accounts.ATTRIBUTE + "=" + claude_accounts.config_id(directory.absolute()))
+    # --config-path may be a symlink target outside the active profile.
+    identifier = claude_accounts.active_id(Path.home())
+    if identifier:
+        items.append(claude_accounts.ATTRIBUTE + "=" + identifier)
     if items or key in env:
         settings[key] = ",".join(items)
     return settings
 
 
-def desired_text(agent, original, path=None):
+def desired_text(agent, original):
     if agent == 'claude':
         data, _ = json_document(original or '{}')
         env = data.setdefault('env', {})
         if not isinstance(env, dict):
             raise SetupError("Claude settings.env must be an object.")
-        settings = claude_environment(env, path.parent if path else config_path(Path.home(), agent).parent)
+        settings = claude_environment(env)
         if all(env.get(k) == v for k, v in settings.items()):
             return original
         env.update(settings)
@@ -317,7 +319,7 @@ def run_agent(agent, arguments):
         raise SetupError("{} is not installed or is not on PATH.".format(agent))
     env = os.environ.copy()
     if agent == 'claude':
-        env.update(claude_environment(env, config_path(Path.home(), agent).parent))
+        env.update(claude_environment(env))
     elif agent == 'copilot':
         env.update(COPILOT_ENV)
     arguments = list(arguments)
@@ -342,7 +344,7 @@ def execute(arguments, home):
             path = custom.expanduser() if custom else config_path(home, agent)
             try:
                 original = path.read_bytes().decode('utf-8') if path.exists() else ''
-                updated = desired_text(agent, original, path)
+                updated = desired_text(agent, original)
                 ready = path.is_file() and original == updated
                 if agent == 'copilot':
                     ready = ready and os.access(path, os.X_OK)

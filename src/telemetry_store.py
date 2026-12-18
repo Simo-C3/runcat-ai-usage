@@ -14,7 +14,7 @@ from otlp import SCOPE, attribute_values, finite
 
 
 PROVIDERS = ("claude-code", "codex", "github-copilot")
-PLAN_METRICS = {"fetch.success", "fetched_at", "utilization", "remaining_percent",
+PLAN_METRICS = {"fetch.success", "fetched_at", "resets_at", "utilization", "remaining_percent",
                 "used", "limit", "remaining", "enabled"}
 
 
@@ -186,7 +186,7 @@ class TelemetryStore:
 
         percentage = get("utilization")
         keys = window_keys(window for name, window in points if name == "utilization")
-        windows = tuple(UsageWindow(window, get("utilization", window))
+        windows = tuple(UsageWindow(window, get("utilization", window), get("resets_at", window))
                         for window in keys if get("utilization", window) is not None)
         monthly = None
         if get("enabled", "monthly") is not None:
@@ -197,7 +197,7 @@ class TelemetryStore:
                 int(extra.get("decimal_places", 0)))
         usage = Usage(percentage, get("used"), get("limit"), metadata.get("amount_kind"),
                       metadata.get("unit", ""), metadata.get("currency", ""),
-                      int(metadata.get("decimal_places", 0)), windows, monthly)
+                      int(metadata.get("decimal_places", 0)), windows, monthly, get("resets_at"))
         return profile, usage, stamp / 1e9, bool(success)
 
     def totals(self, provider, now):

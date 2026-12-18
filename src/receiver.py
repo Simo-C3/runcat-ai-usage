@@ -1,5 +1,6 @@
 """Loopback OTLP/HTTP JSON sink for the Collector's otlp_http exporter."""
 
+import hashlib
 import json
 import sys
 import time
@@ -11,7 +12,7 @@ from config import MAX_TREND_PERIOD_SECONDS, load_display_config, trend_period_s
 from history import HistoryStore
 from output import iso_timestamp, snapshot
 from services import services
-from storage import atomic_write_json
+from storage import atomic_write_json, read_object
 from telemetry_store import TelemetryStore
 
 
@@ -21,10 +22,15 @@ MAX_REQUEST_BYTES = 8 * 1024 * 1024
 def render(home, output_directory, state_directory, now=None):
     now = time.time() if now is None else now
     config = load_display_config(state_directory)
+    manifest = state_directory / "profile-snapshots.json"
+    recorded = read_object(manifest) or {}
+    generated = {}
     with TelemetryStore(state_directory) as store, HistoryStore(state_directory / "history.db") as history:
         for service in services(home, state_directory):
             native_only = service.profile.source == "telemetry"
             profile, usage, fetched_at, success = store.quota(service.quota_key)
+            if usage is not None:
+                usage = usage.active_at(now)
             counter = usage
             if usage is not None and usage.monthly and usage.monthly.used_amount is not None:
                 # A rolling percentage and a monetary counter can coexist.
@@ -68,7 +74,12 @@ def render(home, output_directory, state_directory, now=None):
                 value["lastUpdatedDate"] = iso_timestamp(last)
             elif fetched_at is None:
                 value["lastUpdatedDate"] = iso_timestamp(0)
-            atomic_write_json(output_directory / service.filename, value)
+            data = atomic_write_json(output_directory / service.filename, value)
+            if service.profile.identifier:
+                generated[service.filename] = hashlib.sha256(data).hexdigest()
+        # Keep removed profiles until --purge. Never delete by filename pattern alone.
+        if any(recorded.get(name) != digest for name, digest in generated.items()):
+            atomic_write_json(manifest, {**recorded, **generated})
         history.prune(now - MAX_TREND_PERIOD_SECONDS - 86400)
 
 

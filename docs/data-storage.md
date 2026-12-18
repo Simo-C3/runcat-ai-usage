@@ -13,7 +13,8 @@
 | `~/RunCatMetrics/*.json` | RunCat Neoが読む3サービスのスナップショット |
 | `~/Library/Application Support/RunCat AI Usage/state/display.json` | 表示設定 |
 | `.../state/claude-accounts.json` | プロファイルの表示名・プラン名・取得方法と設定ディレクトリのハッシュ（先頭8桁） |
-| `.../state/statusline/*.json` | ステータスライン入力から抽出した使用量・受信時刻。元の入力JSONは保存しない |
+| `.../state/profile-snapshots.json` | 追加アカウントの出力ファイル名と最後に生成した内容のSHA-256。削除時の照合に使用 |
+| `.../state/statusline/*.json` | ステータスライン入力から抽出した使用量・リセット時刻・受信時刻。元の入力JSONは保存しない |
 | `.../state/cache/*.json` | 最後に成功した利用量と取得時刻。Claudeはサインインごとに分離 |
 | `.../state/telemetry.db` | 受信した残量・ネイティブ利用増分・重複排除用のストリーム状態 |
 | `.../state/collector-queue/` | Collectorの送信待ちデータ |
@@ -73,5 +74,7 @@ runcat-ai-usage-uninstall --purge
 brew uninstall runcat-ai-usage
 ```
 
+追加アカウントのJSONは、登録解除済みでも出力先でハッシュが一致した通常ファイルだけを削除します。
+照合記録がないファイル、編集済みファイル、シンボリックリンクは残します。
 RunCat Neoに登録したCustom Metrics Sourceはアプリ側で別途削除してください。
 認証情報の参照元は[SECURITY.md](../SECURITY.md)を確認してください。

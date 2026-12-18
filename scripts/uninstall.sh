@@ -10,20 +10,49 @@ DOMAIN="gui/$(id -u)"
 
 for JOB in "$LABEL" "$LABEL.collector" "$LABEL.receiver"; do
     launchctl bootout "$DOMAIN/$JOB" >/dev/null 2>&1 || true
-    rm -f "$HOME/Library/LaunchAgents/$JOB.plist"
 done
 rm -f "$SUPPORT_ROOT/bin/otelcol-contrib"
 rm -rf "$APP"
 
 if [ "${1:-}" = "--purge" ]; then
+    "${RUNCAT_AI_USAGE_PYTHON:-/usr/bin/python3}" -I - "$LAUNCH_AGENT" "$SUPPORT_ROOT/state" <<'PYTHON'
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import sys
+from xml.parsers.expat import ExpatError
+
+try:
+    with open(sys.argv[1], "rb") as source:
+        installed = plistlib.load(source).get("EnvironmentVariables", {})
+except (OSError, ValueError, AttributeError, ExpatError):
+    installed = {}
+
+def directory(key, default):
+    return Path(os.environ.get(key) or installed.get(key) or default).expanduser()
+
+output = directory("RUNCAT_AI_USAGE_OUTPUT_DIR", Path.home() / "RunCatMetrics")
+state = directory("RUNCAT_AI_USAGE_STATE_DIR", sys.argv[2])
+try:
+    recorded = json.loads((state / "profile-snapshots.json").read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    recorded = {}
+if isinstance(recorded, dict):
+    for path in output.glob("claude-code-*.json"):
+        if path.name in recorded and not path.is_symlink() and path.is_file():
+            if hashlib.sha256(path.read_bytes()).hexdigest() == recorded[path.name]:
+                path.unlink()
+for name in ("claude-code.json", "codex.json", "github-copilot.json"):
+    (output / name).unlink(missing_ok=True)
+PYTHON
     rm -rf "$SUPPORT_ROOT/state" "$SUPPORT_ROOT/otel"
     rm -rf "$HOME/Library/Logs/RunCat AI Usage"
-    OUTPUT_DIR="${RUNCAT_AI_USAGE_OUTPUT_DIR:-$HOME/RunCatMetrics}"
-    rm -f \
-        "$OUTPUT_DIR/claude-code.json" \
-        "$OUTPUT_DIR/codex.json" \
-        "$OUTPUT_DIR/github-copilot.json"
 fi
+for JOB in "$LABEL" "$LABEL.collector" "$LABEL.receiver"; do
+    rm -f "$HOME/Library/LaunchAgents/$JOB.plist"
+done
 
 echo "Uninstalled $APP_NAME."
 echo "Native agent OTel settings and ~/.local/bin/runcat-copilot were kept."

@@ -152,20 +152,18 @@ def parse_statusline(payload: JsonObject, now: float) -> Optional[Usage]:
     """Extract only numeric usage fields. Never forward session or workspace data."""
     limits = object_value(object_value(payload).get("rate_limits"))
 
-    def current(key):
-        item = object_value(limits.get(key))
-        reset = number(item.get("resets_at"))
-        return {} if reset is not None and reset <= now else item
-
     windows = []
     for key in STANDARD_WINDOWS:
-        percentage = number(current(key).get("used_percentage"))
+        window = object_value(limits.get(key))
+        percentage = number(window.get("used_percentage"))
         if percentage is not None:
-            windows.append(UsageWindow(key, percentage))
+            windows.append(UsageWindow(key, percentage, number(window.get("resets_at"))))
     if windows:
-        return Usage(max(w.percentage for w in windows), windows=tuple(windows))
+        usage = Usage(max(w.percentage for w in windows), windows=tuple(windows)).active_at(now)
+        if usage is not None:
+            return usage
 
-    spend = current("spend_limit")
+    spend = object_value(limits.get("spend_limit"))
     used = number(spend.get("used_usd"))
     limit = number(spend.get("limit_usd"))
     percentage = number(spend.get("used_percentage"))
@@ -177,7 +175,8 @@ def parse_statusline(payload: JsonObject, now: float) -> Optional[Usage]:
         percentage = used / limit * 100
     if percentage is None and used is None:
         return None
-    return Usage(percentage, used, limit, amount_kind="currency", currency="USD", decimal_places=2)
+    return Usage(percentage, used, limit, amount_kind="currency", currency="USD",
+                 decimal_places=2, resets_at=number(spend.get("resets_at"))).active_at(now)
 
 
 def collect_claude(home: Path, http_get: HttpGet = fetch_json) -> Usage:

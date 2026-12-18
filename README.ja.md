@@ -100,23 +100,28 @@ RunCat側で必要な設定はこのファイル選択だけです。必要に�
 
 ```sh
 runcat-ai-usage claude set --title 個人 --plan Pro
-runcat-ai-usage claude add work "$HOME/.claude-work" --title 仕事 --plan Team
+runcat-ai-usage claude add work "$HOME/.claude-work" --title 仕事 --plan Max
 runcat-ai-usage claude add project "$HOME/.claude-project" --source telemetry
 runcat-ai-usage claude list
 ```
 
-次の更新後、RunCat Neoに `~/RunCatMetrics/claude-code-work.json` などを追加します。
+新規の `claude add` は `statusline` を使います。下記のステータスライン設定も必要です。
+既定のログインと以前に登録したアカウントの取得方法は変わりません。
+設定後の次の更新時に、RunCat Neoに `~/RunCatMetrics/claude-code-work.json` などを追加します。
 登録名は英小文字・数字・ハイフン・アンダースコアで最大48文字、先頭は英数字です。
 `--title` と `--plan` は任意の表示ラベルで、プラン名による機能制限はありません。
 `claude set work --plan ""` でラベルを消せます。名前を省略した `set` は既定の設定を変えます。
 
 | `--source` | 取得できる情報 |
 | --- | --- |
-| `oauth`（従来の既定値） | macOS Keychainを使用。取得できた時間枠、モデル別の枠、月次利用額を表示。非公開の使用量エンドポイントに依存 |
+| `oauth`（既定のログインで従来から使用） | macOS Keychainを使用。取得できた時間枠、モデル別の枠、月次利用額を表示。非公開の使用量エンドポイントに依存 |
 | `statusline` | Claude Codeがステータスラインに渡す使用率、またはゲートウェイの支出情報。下記の連携が必要 |
 | `telemetry` | Claude CodeがOTelで送信したトークン数・推定費用のみ。APIキーやクラウド経由の利用でも実績が届けば表示可能 |
 
-後者2つはこのツールがClaudeの認証情報を読みません。組織全体の請求情報は取得しません。
+`statusline` と `telemetry` ではこのツールが対象のClaude認証情報を読みません。
+OAuth方式は公式にサポートされた外部連携ではありません。[Anthropicの認証情報の利用条件](https://code.claude.com/docs/en/legal-and-compliance)を確認してください。
+既定のログインも `runcat-ai-usage claude set --source statusline` または `runcat-ai-usage claude set --source telemetry` で切り替えられます。
+組織全体の請求情報は取得しません。
 金額だけが分かる場合は金額を表示し、上限や使用率を推測しません。
 
 ### ステータスラインを使う
@@ -130,9 +135,12 @@ runcat-ai-usage claude list
 
 既存のステータスラインがある場合は、既存スクリプトで読み取った入力JSONを
 `runcat-ai-usage claude statusline work --quiet` の標準入力にも渡すと表示を維持できます。
-既定のアカウントには `work` を付けません。
+追加アカウントでは、登録した絶対パスを `CLAUDE_CONFIG_DIR` に設定してClaude Codeを起動してください。
+登録先と実行中のディレクトリが異なる場合は入力を保存しません。既定のアカウントには `work` を付けません。
 [Claude Codeの公式仕様](https://code.claude.com/docs/en/statusline)にある
-`rate_limits` が届く環境で利用できます。最初の応答前やアイドル時には更新されません。
+`rate_limits` が届く環境（Pro・Max・Ultra、または支出上限のあるClaude apps gateway）で利用できます。
+TeamやEnterpriseを含め、利用枠が届かない場合は `telemetry` でトークン数や推定費用を確認できます。
+`resets_at` を過ぎた枠は次の表示更新で除外されます。最初の応答前やアイドル時には更新されません。
 最終受信から3分を過ぎた値には前回値と表示します。
 
 ### トークンと推定費用を分ける
@@ -268,6 +276,7 @@ runcat-ai-usage-uninstall --purge
 # または: ./scripts/uninstall.sh --purge
 ```
 
+追加アカウントのJSONは登録解除後も、最後に生成した内容と一致するものだけを `--purge` で削除します。
 RunCat Neoに追加したCustom Metrics Sourceは別途削除してください。
 
 `--purge` でも各エージェントのOTel設定・バックアップ・Copilot用ランチャーは残ります。

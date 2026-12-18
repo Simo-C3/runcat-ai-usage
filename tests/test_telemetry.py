@@ -66,7 +66,7 @@ class TelemetryTests(unittest.TestCase):
         identifier = config_id(directory)
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(main(["--state-dir", str(self.state), "claude", "add",
-                                   "work", str(directory)]), 0)
+                                   "work", str(directory), "--source", "oauth"]), 0)
 
         def keychain(command, **kwargs):
             service = command[command.index("-s") + 1]
