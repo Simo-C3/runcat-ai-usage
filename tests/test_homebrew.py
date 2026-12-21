@@ -130,6 +130,17 @@ class HomebrewInstallationTests(unittest.TestCase):
                    "RUNCAT_AI_USAGE_PYTHON": sys.executable, "RUNCAT_AI_USAGE_COLLECTOR": str(stub)}
             subprocess.run(["sh", str(INSTALLER), "--no-open"], check=True, capture_output=True,
                            env=dict(env, RUNCAT_AI_USAGE_STATE_DIR=str(state)), timeout=60)
+            # A new shell has no install-time state override.
+            cli = [sys.executable, str(ROOT / "src/runcat_ai_usage.py"), "claude"]
+            work = home / ".claude-work"
+            work.mkdir()
+            subprocess.run([*cli, "set", "--source", "telemetry"], env=env, check=True, capture_output=True)
+            result = subprocess.run([*cli, "add", "work", str(work)], env=env, check=True,
+                                    text=True, capture_output=True)
+            self.assertIn(str(state), result.stdout)
+            profiles = json.loads((state / "claude-accounts.json").read_text())
+            self.assertEqual(profiles[""]["source"], "telemetry")
+            self.assertEqual(profiles["work"]["source"], "statusline")
             (state / "history.db").touch()
             subprocess.run(["sh", str(INSTALLER.with_name("uninstall.sh")), "--purge"],
                            check=True, capture_output=True, env=env, timeout=60)

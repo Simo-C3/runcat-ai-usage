@@ -155,6 +155,8 @@ to that profile’s Claude Code settings. Use an absolute executable path if nee
 {"statusLine":{"type":"command","command":"runcat-ai-usage claude statusline work"}}
 ```
 
+The CLI uses the installed monitor’s state directory unless you set
+`--state-dir` or `RUNCAT_AI_USAGE_STATE_DIR` (in that order of precedence).
 For a custom state directory, use the JSON printed by `claude add` or
 `claude set --source statusline`. It includes the absolute `--state-dir` path.
 

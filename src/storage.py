@@ -9,6 +9,20 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 
+def configuration_exists(path: Path) -> bool:
+    """Only genuine absence permits defaults. Propagate inaccessible or dangling paths."""
+    for entry in (path, *path.parents):
+        try:
+            info = entry.lstat()
+        except FileNotFoundError:
+            continue
+        # The nearest existing entry may be a link whose target disappeared.
+        if stat.S_ISLNK(info.st_mode):
+            entry.stat()
+        return entry == path
+    return False
+
+
 def read_object(path: Path) -> Optional[Dict[str, Any]]:
     try:
         with path.open(encoding="utf-8") as source:

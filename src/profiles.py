@@ -4,7 +4,7 @@ import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from storage import atomic_write_json, read_object
+from storage import atomic_write_json, configuration_exists, read_object
 
 
 LABEL = re.compile(r"[a-z0-9][a-z0-9_-]{0,47}")
@@ -56,11 +56,7 @@ class ProfileRegistry:
     def load(self, directory: Path):
         path = directory / self.filename
         entries = {"": Profile()}
-        # Only a missing registry selects the legacy OAuth default. A broken
-        # link still has a directory entry, and access errors must propagate.
-        try:
-            path.lstat()
-        except FileNotFoundError:
+        if not configuration_exists(path):
             return entries
         data = read_object(path)
         if data is None:

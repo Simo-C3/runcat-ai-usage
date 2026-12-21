@@ -3,6 +3,7 @@ import errno
 import io
 import json
 import os
+import plistlib
 import tempfile
 import time
 import unittest
@@ -85,6 +86,43 @@ class ProfileTests(unittest.TestCase):
         self.assertIsNone(service.fetcher)
         self.cli("set", "--title", "new", expected=1)
         self.assertTrue(registry.is_symlink())
+
+    def test_broken_state_directory_link_never_enables_oauth(self):
+        actual = self.home / "actual"
+        actual.mkdir()
+        self.state.symlink_to(actual)
+        self.cli("set", "--source", "telemetry")
+        actual.rename(self.home / "offline")
+        for state in (self.state, self.state / "nested"):
+            with contextlib.redirect_stderr(io.StringIO()):
+                catalog = services(self.home, state)[:1]
+            self.assertIsNone(catalog[0].fetcher)
+            with mock.patch("app.services", return_value=catalog), mock.patch(
+                    "services.load_claude_credential", side_effect=AssertionError):
+                self.assertEqual(run_once(self.home, state, 0), 0)
+        self.cli("set", "--title", "new", expected=1)
+
+    def test_state_path_precedence_and_invalid_installation(self):
+        agent = self.home / "Library/LaunchAgents/dev.runcat.ai-usage.plist"
+        agent.parent.mkdir(parents=True)
+        agent.write_bytes(plistlib.dumps({"EnvironmentVariables": {
+            "RUNCAT_AI_USAGE_STATE_DIR": str(self.state)}}))
+        override = self.home / "override"
+        with mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["claude", "set", "--source", "telemetry"]), 0)
+            self.assertIsNone(services(self.home, self.state)[0].fetcher)
+            with mock.patch("app.doctor", return_value=0) as doctor_check:
+                self.assertEqual(main(["--doctor"]), 0)
+                self.assertEqual(doctor_check.call_args.args[2], self.state)
+            agent.write_bytes(b"invalid plist")
+            with contextlib.redirect_stderr(io.StringIO()), mock.patch("app.run_once") as collect:
+                self.assertEqual(main(["collect"]), 1)
+                collect.assert_not_called()
+            os.environ["RUNCAT_AI_USAGE_STATE_DIR"] = str(override)
+            self.assertEqual(main(["claude", "set", "--title", "env"]), 0)
+            self.cli("set", "--title", "cli")
+            self.assertEqual(REGISTRY.load(override)[""].title, "env")
+            self.assertEqual(REGISTRY.load(self.state)[""].title, "cli")
 
     def test_local_sources_never_read_keychain_or_export_titles(self):
         self.cli("set", "--source", "telemetry")

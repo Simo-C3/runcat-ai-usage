@@ -137,6 +137,7 @@ OAuth方式は公式にサポートされた外部連携ではありません。
 {"statusLine":{"type":"command","command":"runcat-ai-usage claude statusline work"}}
 ```
 
+CLIは[インストール済みモニターの保存先](docs/setup.md#4-保存先の変更)を引き継ぎます。
 カスタム保存先を使う場合は、`claude add` または `claude set --source statusline` が表示するJSONを使ってください。
 `--state-dir` に保存先の絶対パスが入ります。
 
