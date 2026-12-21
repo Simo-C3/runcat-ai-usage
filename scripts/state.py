@@ -1,108 +1,26 @@
-"""Prepare and purge local state for the installer and uninstaller."""
+"""Resolve and purge local state for the installer and uninstaller."""
 
-import errno
-import json
 import os
 from pathlib import Path
-import plistlib
 import re
 import shutil
-import stat
 import sys
-import tempfile
-from xml.parsers.expat import ExpatError
 
 # The installer runs Python in isolated mode.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from storage import default_output_directory, default_state_directory
+from storage import default_output_directory, default_state_directory, standard_state_directory
+
+SNAPSHOT = re.compile(r"(?:codex|github-copilot|claude-code(?:-[a-z0-9][a-z0-9_-]{0,47})?)\.json")
 
 
-# Only these names are reserved inside a new, installer-created state directory.
-FILES = {
-    ".": r"(?:history|telemetry)\.db(?:-wal|-shm|-journal)?|(?:display|claude-accounts)\.json",
-    "cache": r"(?:codex|github-copilot|claude-code(?:(?:-[0-9a-f]{8})?-[0-9a-f]{16})?)\.json",
-    "statusline": r"claude-code(?:-[0-9a-f]{8})?\.json",
-    "collector-queue": r"exporter_otlp_http_runcat_metrics",
-}
-
-
-def identity(info):
-    return [info.st_dev, info.st_ino, getattr(info, "st_birthtime", None)]
-
-
-def prepare(state, support):
+def resolve(function, home, fallback):
+    """The same resolution as the CLI; unusable settings fall back to the default location."""
     try:
-        state.mkdir(mode=0o700, parents=True)
-    except FileExistsError:
-        if not state.is_dir():
-            raise
-        # Reinstallation must never claim an existing directory.
-        return
-    if state == support / "state" or not state.is_absolute():
-        return
-    record = {"path": str(state)}
-    for name in FILES:
-        directory = state / name
-        if name != ".":
-            directory.mkdir(mode=0o700)
-        record[name] = identity(directory.lstat())
-    with tempfile.NamedTemporaryFile(mode="w", dir=support, delete=False) as target:
-        json.dump(record, target)
-    os.replace(target.name, support / "custom-state.json")
-
-
-def read_record(path):
-    try:
-        if stat.S_ISREG(path.lstat().st_mode):
-            value = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(value, dict):
-                return value
-    except (OSError, ValueError):
-        pass
-    return {}
-
-
-def remove_empty(name, expected, parent=None):
-    info = os.stat(name, dir_fd=parent, follow_symlinks=False)
-    if identity(info) == expected:
-        try:
-            os.rmdir(name, dir_fd=parent)
-        except OSError as error:
-            if error.errno != errno.ENOTEMPTY:
-                raise
-
-
-def purge_custom(state, marker):
-    record = read_record(marker)
-    if not state.is_absolute() or record.get("path") != str(state):
-        return
-    # Bind checks and file removal to the same opened directory, even if renamed.
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    root = os.open(state, flags)
-    try:
-        if identity(os.fstat(root)) != record.get("."):
-            return
-        for name, pattern in FILES.items():
-            try:
-                fd = os.open(name, flags, dir_fd=root)
-            except OSError:
-                continue
-            try:
-                if identity(os.fstat(fd)) != record.get(name):
-                    continue
-                for filename in os.listdir(fd):
-                    if re.fullmatch(pattern, filename):
-                        info = os.stat(filename, dir_fd=fd, follow_symlinks=False)
-                        if stat.S_ISREG(info.st_mode):
-                            os.unlink(filename, dir_fd=fd)
-            finally:
-                os.close(fd)
-            if name != ".":
-                remove_empty(name, record[name], root)
-    finally:
-        os.close(root)
-    remove_empty(state, record["."])
-    marker.unlink()
+        directory = function(home)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"Using {fallback}: {error}", file=sys.stderr)
+        return fallback
+    return directory if directory.is_absolute() else fallback
 
 
 def purge_snapshots(output):
@@ -112,60 +30,33 @@ def purge_snapshots(output):
     except FileNotFoundError:
         return
     for name in names:
-        if re.fullmatch(r"(?:codex|github-copilot|claude-code(?:-[a-z0-9][a-z0-9_-]{0,47})?)\.json", name):
-            path = output / name
-            if path.is_file() and not path.is_symlink():
-                path.unlink()
+        path = output / name
+        if SNAPSHOT.fullmatch(name) and path.is_file() and not path.is_symlink():
+            path.unlink()
 
 
-def purge(support, agent):
-    try:
-        installed = {}
-        if stat.S_ISREG(agent.lstat().st_mode):
-            with agent.open("rb") as source:
-                installed = plistlib.load(source).get("EnvironmentVariables", {})
-    except (OSError, ValueError, AttributeError, ExpatError):
-        installed = {}
-
-    def directory(key):
-        value = os.environ.get(key) or (installed.get(key) if isinstance(installed, dict) else None)
-        if isinstance(value, str):
-            value = os.path.expanduser(value)
-        return Path(value) if isinstance(value, str) and "\0" not in value and Path(value).is_absolute() else None
-
-    # Without installation metadata, purge only the default locations.
-    state = directory("RUNCAT_AI_USAGE_STATE_DIR") or support / "state"
-    purge_snapshots(directory("RUNCAT_AI_USAGE_OUTPUT_DIR") or Path.home() / "RunCatMetrics")
-    if state == support / "state" and not state.is_symlink():
+def purge(home):
+    default = standard_state_directory(home)
+    state = resolve(default_state_directory, home, default)
+    purge_snapshots(resolve(default_output_directory, home, home / "RunCatMetrics"))
+    if state == default and not state.is_symlink():
         if state.is_dir():
             shutil.rmtree(state)
     elif state.is_symlink() or state.exists():
-        try:
-            purge_custom(state, support / "custom-state.json")
-        except OSError as error:
-            print(error, file=sys.stderr)
-        if state.is_symlink() or state.exists():
-            print(f"Kept custom or linked state directory: {state}", file=sys.stderr)
-            print("Review history.db, telemetry.db, display.json, claude-accounts.json, "
-                  "cache, statusline and collector-queue before manual removal.",
-                  file=sys.stderr)
+        # A custom directory may hold other data: leave its removal to the user.
+        print(f"Kept custom state directory: {state}", file=sys.stderr)
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "directory":
-        resolve = {"state": default_state_directory, "output": default_output_directory}[sys.argv[2]]
+    # state.py purge HOME | state.py directory {state,output} HOME
+    if sys.argv[1] == "purge":
+        purge(Path(sys.argv[2]))
+    else:
+        function = {"state": default_state_directory, "output": default_output_directory}[sys.argv[2]]
         try:
-            directory = resolve(Path(sys.argv[3]))
-            if not directory.is_absolute() or "\n" in str(directory):
-                sys.exit("Choose an absolute directory without newlines.")
-            print(directory)
+            directory = function(Path(sys.argv[3]))
         except (OSError, ValueError, RuntimeError) as error:
             sys.exit(str(error))
-        sys.exit(0)
-
-    action, support_root, path = sys.argv[1:4]
-    if action == "prepare":
-        Path(sys.argv[4]).mkdir(parents=True, exist_ok=True)
-        prepare(Path(path), Path(support_root))
-    elif action == "purge":
-        purge(Path(support_root), Path(path))
+        if not directory.is_absolute() or "\n" in str(directory):
+            sys.exit("Choose an absolute directory without newlines.")
+        print(directory)

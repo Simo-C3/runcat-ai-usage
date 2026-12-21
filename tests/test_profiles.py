@@ -47,10 +47,10 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(result, expected, out.getvalue())
         return out.getvalue()
 
-    def test_legacy_registry_migration_and_independent_metadata(self):
+    def test_registry_metadata_is_independent(self):
         self.state.mkdir()
         registry = self.state / REGISTRY.filename
-        registry.write_text(json.dumps({"work": config_id(self.work)}))
+        registry.write_text(json.dumps({"work": {"identifier": config_id(self.work)}}))
         self.cli("set", "--title", "個人", "--plan", "Pro", "--source", "statusline")
         self.cli("set", "work", "--title", "組織", "--plan", "Custom Plan")
         personal, work = services(self.home, self.state)[:2]

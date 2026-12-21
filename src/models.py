@@ -4,6 +4,9 @@ from dataclasses import asdict, dataclass, replace
 from typing import Any, Dict, List, Optional, Tuple
 
 
+# A quota sample older than this is shown as stale.
+MAX_AGE_SECONDS = 180
+
 # Model-specific Claude windows may be introduced without a client release.
 STANDARD_WINDOWS = ("five_hour", "seven_day")
 WINDOW_KEY = re.compile(r"(?:five_hour|seven_day)(?:_[a-z0-9_]{1,40})?")

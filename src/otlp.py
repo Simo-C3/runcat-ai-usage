@@ -7,6 +7,7 @@ import urllib.request
 from urllib.parse import unquote
 
 from cache import CacheResult
+from models import MAX_AGE_SECONDS
 from services import Service
 
 
@@ -52,7 +53,7 @@ def quota_resource(service: Service, profile: str, result: CacheResult, now: flo
 
     gauge("fetch.success", int(result.error is None and result.usage is not None
                               and result.fetched_at is not None
-                              and now - result.fetched_at <= 180), stamp=now)
+                              and now - result.fetched_at <= MAX_AGE_SECONDS), stamp=now)
     if result.usage is not None and result.fetched_at is not None:
         usage = result.usage
         gauge("fetched_at", result.fetched_at, unit="s", stamp=now)

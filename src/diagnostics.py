@@ -13,12 +13,12 @@ from pathlib import Path
 from typing import Optional, Sequence
 from xml.parsers.expat import ExpatError
 
+from models import MAX_AGE_SECONDS
 from services import Service
 from storage import read_object
 
 
 LABEL = "dev.runcat.ai-usage"
-MAX_AGE_SECONDS = 180
 
 
 def report(ok: bool, title: str, detail: str) -> int:

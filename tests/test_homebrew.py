@@ -119,7 +119,7 @@ class HomebrewInstallationTests(unittest.TestCase):
             self.assertEqual(collector_agent["EnvironmentVariables"]["RUNCAT_REMOTE_OTLP_ENDPOINT"], "https://example.invalid")
 
     @unittest.skipUnless(sys.platform == "darwin", "requires macOS")
-    def test_custom_state_purged_using_installed_path(self):
+    def test_custom_paths_survive_reinstall_and_purge_reports_state(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             state = home / "Custom State"
@@ -157,9 +157,13 @@ class HomebrewInstallationTests(unittest.TestCase):
             self.assertIn("(default) [telemetry]", listing)
             self.assertIn("work [statusline]", listing)
             (state / "history.db").touch()
-            subprocess.run(["sh", str(INSTALLER.with_name("uninstall.sh")), "--purge"],
-                           check=True, capture_output=True, env=env, timeout=60)
-            self.assertFalse(state.exists())
+            (home / "Custom Output" / "codex.json").write_text("{}")
+            result = subprocess.run(["sh", str(INSTALLER.with_name("uninstall.sh")), "--purge"],
+                                    check=True, capture_output=True, text=True, env=env, timeout=60)
+            # A custom state directory is reported, not removed; its snapshots are.
+            self.assertIn(str(state), result.stderr)
+            self.assertTrue((state / "history.db").exists())
+            self.assertFalse((home / "Custom Output" / "codex.json").exists())
 
     def test_installer_rejects_unknown_option_before_writes(self):
         with tempfile.TemporaryDirectory() as directory:

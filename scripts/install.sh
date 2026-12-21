@@ -48,9 +48,7 @@ if [ -z "${RUNCAT_AI_USAGE_COLLECTOR:-}" ]; then
     sh "$ROOT/scripts/install-collector.sh" "$COLLECTOR_BIN"
 fi
 [ -x "$COLLECTOR_BIN" ] || { echo "Collector executable not found: $COLLECTOR_BIN" >&2; exit 1; }
-mkdir -p "$SUPPORT_ROOT/otel"
-"$PYTHON_BIN" -I "$ROOT/scripts/state.py" prepare "$SUPPORT_ROOT" "$STATE_DIR" "$OUTPUT_DIR"
-mkdir -p "$LOG_DIR" "$HOME/Library/LaunchAgents"
+mkdir -p "$SUPPORT_ROOT/otel" "$STATE_DIR" "$LOG_DIR" "$OUTPUT_DIR" "$HOME/Library/LaunchAgents"
 cp "$ROOT/otel/collector.yaml" "$SUPPORT_ROOT/otel/collector.example.yaml"
 cp "$ROOT/otel/remote.example.yaml" "$SUPPORT_ROOT/otel/remote.example.yaml"
 cp -R "$ROOT/otel/agents" "$SUPPORT_ROOT/otel/"

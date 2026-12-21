@@ -9,6 +9,7 @@ from pathlib import Path
 
 from config import MAX_TREND_PERIOD_SECONDS, load_display_config, trend_period_seconds
 from history import HistoryStore
+from models import MAX_AGE_SECONDS
 from output import iso_timestamp, snapshot
 from services import services
 from storage import atomic_write_json
@@ -58,7 +59,7 @@ def render(home, output_directory, state_directory, now=None):
                 formatted = "{:,.0f} / {:,.0f}" if kind == "tokens" else "${:,.4f} / ${:,.4f}"
                 value["metrics"].append({"title": title, "formattedValue": formatted.format(item["today"], item["hour"])})
             # Status line samples only arrive while Claude Code runs; expired windows are dropped above.
-            stale = not success or (service.profile.source != "statusline" and now - fetched_at > 180)
+            stale = not success or (service.profile.source != "statusline" and now - fetched_at > MAX_AGE_SECONDS)
             if usage is not None and stale:
                 value["metrics"].append({"title": "状態" if ja else "Status",
                     "formattedValue": "取得失敗・前回値" if ja else "Stale / last known value"})

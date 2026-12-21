@@ -348,10 +348,8 @@ Manual `serve` uses the same output path unless overridden by `--output-dir` or
 the default locations. `--purge` removes the `codex`, `github-copilot` and
 `claude-code*` snapshots in the output directory, including those of removed
 profiles. Symlinked snapshot files are kept.
-For a custom state directory, automatic cleanup requires an absolute path and
-a directory created by the installer. Only reserved RunCat filenames in verified
-directories are removed. Pre-existing directories, links and unrecognized files
-are kept. Check any reported paths for remaining data.
+A custom state directory is never removed automatically: `--purge` prints its
+path so you can delete it yourself.
 
 Even with `--purge`, native agent OTel settings, backups, and the Copilot launcher
 remain. There is no automatic agent-settings removal command yet. Before

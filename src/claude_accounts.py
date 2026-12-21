@@ -13,7 +13,7 @@ from pathlib import Path
 from output import rate_value
 from profiles import Profile, ProfileRegistry
 from providers.claude import parse_statusline
-from storage import atomic_write_json, default_state_directory
+from storage import atomic_write_json, default_state_directory, standard_state_directory
 
 
 ATTRIBUTE = "runcat.claude_config"
@@ -122,7 +122,7 @@ def configure(args, home, state_directory):
                                      profile.display_name("Claude Code", name), filename))
     if args.action in ("add", "set") and args.source == "statusline":
         command = ["runcat-ai-usage"]
-        if state_directory != home / "Library/Application Support/RunCat AI Usage/state":
+        if state_directory != standard_state_directory(home):
             command.extend(["--state-dir", str(state_directory.absolute())])
         command.extend(["claude", "statusline"])
         if args.name:

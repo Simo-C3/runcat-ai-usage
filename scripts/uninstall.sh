@@ -27,7 +27,7 @@ for JOB in "$LABEL" "$LABEL.collector" "$LABEL.receiver"; do
 done
 STATUS=0
 if [ "${1:-}" = "--purge" ]; then
-    if "${RUNCAT_AI_USAGE_PYTHON:-/usr/bin/python3}" -I "$(dirname "$0")/state.py" purge "$SUPPORT_ROOT" "$SAVED_AGENT"; then
+    if "${RUNCAT_AI_USAGE_PYTHON:-/usr/bin/python3}" -I "$(dirname "$0")/state.py" purge "$HOME"; then
         rm -f "$SAVED_AGENT"
     else
         # Keep the saved paths so --purge can be retried.

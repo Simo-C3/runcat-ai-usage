@@ -22,11 +22,19 @@ def configuration_exists(path: Path) -> bool:
     return False
 
 
+def support_directory(home: Path) -> Path:
+    return home / "Library/Application Support/RunCat AI Usage"
+
+
+def standard_state_directory(home: Path) -> Path:
+    return support_directory(home) / "state"
+
+
 def monitor_directory(home: Path, key: str, default: Path) -> Path:
     """Prefer explicit settings, then the live or retained monitor configuration."""
     if os.environ.get(key):
         return Path(os.environ[key]).expanduser()
-    saved = home / "Library/Application Support/RunCat AI Usage/uninstalled-monitor.plist"
+    saved = support_directory(home) / "uninstalled-monitor.plist"
     for agent in (home / "Library/LaunchAgents/dev.runcat.ai-usage.plist", saved):
         if not configuration_exists(agent):
             continue
@@ -52,7 +60,7 @@ def monitor_directory(home: Path, key: str, default: Path) -> Path:
 
 
 def default_state_directory(home: Path) -> Path:
-    return monitor_directory(home, "RUNCAT_AI_USAGE_STATE_DIR", home / "Library/Application Support/RunCat AI Usage/state")
+    return monitor_directory(home, "RUNCAT_AI_USAGE_STATE_DIR", standard_state_directory(home))
 
 
 def default_output_directory(home: Path) -> Path:

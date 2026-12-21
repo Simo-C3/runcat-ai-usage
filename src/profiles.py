@@ -62,9 +62,6 @@ class ProfileRegistry:
         if data is None:
             raise ValueError("Invalid " + self.filename)
         for name, value in data.items():
-            # Original registries map labels directly to Keychain suffixes.
-            if isinstance(value, str):
-                value = {"identifier": value}
             if not isinstance(value, dict) or "identifier" not in value or set(value) - {
                 "identifier", "title", "source", "plan"
             }:
