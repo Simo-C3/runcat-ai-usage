@@ -64,14 +64,13 @@ def claude_profile_key(credential: JsonObject) -> str:
             "organization_uuid",
         ),
     )
-    # An organization alone does not identify a member. Preserve existing keys
-    # for account IDs and token-only logins.
-    fingerprint = account_identifier or _credential_value(
-        (oauth, credential), ("refreshToken", "refresh_token", "accessToken", "access_token")
-    )
+    # Never key on tokens when an identifier exists: they rotate on refresh.
     credential_identifier = (
-        "account={};organization={}".format(fingerprint, organization_identifier)
-        if account_identifier or organization_identifier else fingerprint
+        "account={};organization={}".format(account_identifier, organization_identifier)
+        if account_identifier or organization_identifier
+        else _credential_value(
+            (oauth, credential), ("refreshToken", "refresh_token", "accessToken", "access_token")
+        )
     )
     digest = hashlib.sha256(credential_identifier.encode("utf-8")).hexdigest()
     return digest[:16]

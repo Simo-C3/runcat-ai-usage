@@ -1,5 +1,4 @@
 import contextlib
-import errno
 import io
 import json
 import os
@@ -136,7 +135,7 @@ class ProfileTests(unittest.TestCase):
             self.cli("set", "--source", "telemetry")
             self.assertIsNone(services(self.home, self.state)[0].fetcher)
 
-    def test_manual_serve_uses_installed_paths_and_keeps_output_digests_separate(self):
+    def test_manual_serve_uses_installed_paths(self):
         agent = self.home / "Library/LaunchAgents/dev.runcat.ai-usage.plist"
         agent.parent.mkdir(parents=True)
         agent.write_bytes(plistlib.dumps({"EnvironmentVariables": {
@@ -155,17 +154,6 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(json.loads((other / card.name).read_text())["title"], "new")
             main(["--output-dir", str(self.output), "serve"])
             self.assertEqual(json.loads(card.read_text())["title"], "new")
-
-    def test_previous_snapshot_record_allows_first_update_after_upgrade(self):
-        self.cli("add", "work", self.work)
-        render(self.home, self.output, self.state)
-        old = self.state / "profile-snapshots.json"
-        next(self.state.glob("profile-snapshots-*.json")).rename(old)
-        self.cli("set", "work", "--title", "updated")
-        render(self.home, self.output, self.state)
-        card = self.output / "claude-code-work.json"
-        self.assertEqual(json.loads(card.read_text())["title"], "updated")
-        self.assertTrue(list(self.state.glob("profile-snapshots-*.json")))
 
     def test_local_sources_never_read_keychain_or_export_titles(self):
         self.cli("set", "--source", "telemetry")
@@ -265,104 +253,15 @@ class ProfileTests(unittest.TestCase):
                 self.assertEqual(usage.percentage, expected)
                 self.assertEqual(fetched, self.now)
 
-    def test_unmanaged_and_changed_files_do_not_block_other_profiles(self):
+    def test_output_directory_behind_a_link_is_updated(self):
         self.cli("add", "work", self.work)
-        self.output.mkdir()
-        target = self.output / "claude-code-work.json"
-        for existing in ("unmanaged", "edited"):
-            target.write_text(existing)
-            with contextlib.redirect_stderr(io.StringIO()) as errors:
-                render(self.home, self.output, self.state)
-            self.assertIn("Skipping", errors.getvalue())
-            self.assertEqual(target.read_text(), existing)
-            self.assertTrue((self.output / "codex.json").exists())
-            target.unlink()
-            render(self.home, self.output, self.state)
-            self.assertEqual(json.loads(target.read_text())["title"], "Claude Code (work)")
-        self.cli("set", "work", "--title", "updated")
-        render(self.home, self.output, self.state)
-        self.assertEqual(json.loads(target.read_text())["title"], "updated")
-        target.unlink()
-        target.symlink_to(self.output / "missing")
-        with contextlib.redirect_stderr(io.StringIO()):
-            render(self.home, self.output, self.state)
-        self.assertTrue(target.is_symlink())
-
-    def test_unreadable_snapshot_does_not_block_later_services(self):
-        self.cli("add", "work", self.work)
-        render(self.home, self.output, self.state)
-        managed = self.output / "claude-code-work.json"
-        before = managed.read_bytes()
-        self.cli("set", "work", "--title", "changed")
-        self.cli("add", "other", self.home)
-        unmanaged = self.output / "claude-code-other.json"
-        unmanaged.write_text("personal")
-        (self.output / "codex.json").unlink()
-        real_open = os.open
-
-        def guarded_open(name, *args, **kwargs):
-            if name == unmanaged.name:
-                self.fail("unmanaged snapshot opened")
-            if name == managed.name:
-                raise PermissionError("access denied")
-            return real_open(name, *args, **kwargs)
-
-        with mock.patch("storage.os.open", side_effect=guarded_open), contextlib.redirect_stderr(io.StringIO()) as errors:
-            render(self.home, self.output, self.state)
-        self.assertIn(managed.name, errors.getvalue())
-        self.assertEqual(managed.read_bytes(), before)
-        self.assertEqual(unmanaged.read_text(), "personal")
-        self.assertTrue((self.output / "codex.json").exists())
-
-    def test_refresh_skips_linked_directory_and_standard_file(self):
-        self.cli("add", "work", self.work)
-        render(self.home, self.output, self.state)
-        target = self.home / "elsewhere"
-        target.mkdir()
-        other = target / "codex.json"
-        other.write_text("personal")
-        original = self.home / "original"
-        self.output.rename(original)
-        self.output.symlink_to(target)
-        with contextlib.redirect_stderr(io.StringIO()) as errors:
-            render(self.home, self.output, self.state)
-        self.assertIn("Skipping", errors.getvalue())
-        self.assertEqual(list(target.iterdir()), [other])
-        self.assertEqual(other.read_text(), "personal")
-        self.output.unlink()
-        self.output.mkdir()
-        link = self.output / "codex.json"
-        link.symlink_to(other)
-        with contextlib.redirect_stderr(io.StringIO()):
-            render(self.home, self.output, self.state)
-        self.assertTrue(link.is_symlink())
-        self.assertTrue((self.output / "claude-code-work.json").is_file())
-
-    def test_refresh_does_not_follow_swapped_output_ancestor(self):
-        output = self.output / "nested" / "metrics"
-        render(self.home, output, self.state)
-        self.output.rename(self.home / "old")
-        target = self.home / "other"
-        target.mkdir()
-        self.output.symlink_to(target)
-        with contextlib.redirect_stderr(io.StringIO()):
-            render(self.home, output, self.state)
-            self.assertFalse((target / "nested").exists())
-            output.mkdir(parents=True)
-            personal = output / "codex.json"
-            personal.write_text("personal")
-            render(self.home, output, self.state)
-        self.assertEqual(personal.read_text(), "personal")
-        self.assertEqual(list(output.iterdir()), [personal])
-
-    def test_standard_snapshots_do_not_require_hard_links(self):
-        self.cli("add", "work", self.work)
-        with mock.patch("storage.os.link", side_effect=OSError(errno.ENOTSUP, "unsupported")), \
-                contextlib.redirect_stderr(io.StringIO()) as errors:
-            render(self.home, self.output, self.state)
-        self.assertIn("claude-code-work.json", errors.getvalue())
-        self.assertEqual({p.name for p in self.output.iterdir()},
-                         {"claude-code.json", "codex.json", "github-copilot.json"})
+        real = self.home / "CloudStorage" / "metrics"
+        real.mkdir(parents=True)
+        linked = self.home / "Dropbox"
+        linked.symlink_to(real.parent)
+        render(self.home, linked / "metrics", self.state)
+        self.assertEqual({p.name for p in real.iterdir()},
+                         {"claude-code.json", "claude-code-work.json", "codex.json", "github-copilot.json"})
 
     def test_gateway_spend_expires_even_without_new_status_input(self):
         self.cli("add", "work", self.work, "--source", "statusline")
@@ -390,10 +289,10 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(usage.used_amount, amount)
             self.assertEqual(usage.currency, "USD")
 
-    def test_same_organization_without_account_id_does_not_share_history(self):
+    def test_organization_only_key_survives_token_refresh(self):
         a = {"accessToken": "first", "organizationUuid": "org"}
-        b = {"accessToken": "second", "organizationUuid": "org"}
-        self.assertNotEqual(claude_profile_key(a), claude_profile_key(b))
+        b = {"accessToken": "refreshed", "organizationUuid": "org"}
+        self.assertEqual(claude_profile_key(a), claude_profile_key(b))
 
     def test_window_and_amount_only_round_trip(self):
         save_display_config(self.state, DisplayConfig(rows=("rate", "remaining")))

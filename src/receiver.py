@@ -1,9 +1,6 @@
 """Loopback OTLP/HTTP JSON sink for the Collector's otlp_http exporter."""
 
-import errno
-import hashlib
 import json
-import os
 import sys
 import time
 from dataclasses import replace
@@ -14,7 +11,7 @@ from config import MAX_TREND_PERIOD_SECONDS, load_display_config, trend_period_s
 from history import HistoryStore
 from output import iso_timestamp, snapshot
 from services import services
-from storage import SnapshotSkipped, atomic_write_json, open_directory, read_object, snapshot_manifest, write_snapshot
+from storage import atomic_write_json
 from telemetry_store import TelemetryStore
 
 
@@ -22,24 +19,8 @@ MAX_REQUEST_BYTES = 8 * 1024 * 1024
 
 
 def render(home, output_directory, state_directory, now=None):
-    try:
-        directory = open_directory(output_directory, create=True)
-    except OSError as error:
-        if error.errno not in (errno.ELOOP, errno.ENOTDIR):
-            raise
-        print(f"Skipping linked or invalid output directory: {output_directory}", file=sys.stderr)
-        return
-    try:
-        _render(home, directory, state_directory, now, snapshot_manifest(state_directory, output_directory))
-    finally:
-        os.close(directory)
-
-
-def _render(home, directory, state_directory, now, manifest):
     now = time.time() if now is None else now
     config = load_display_config(state_directory)
-    recorded = read_object(manifest) or {}
-    legacy = read_object(state_directory / "profile-snapshots.json") or {}
     with TelemetryStore(state_directory) as store, HistoryStore(state_directory / "history.db") as history:
         for service in services(home, state_directory):
             native_only = service.profile.source == "telemetry"
@@ -89,18 +70,7 @@ def _render(home, directory, state_directory, now, manifest):
                 value["lastUpdatedDate"] = iso_timestamp(last)
             elif fetched_at is None:
                 value["lastUpdatedDate"] = iso_timestamp(0)
-            previous = recorded.get(service.filename, legacy.get(service.filename)) or ""
-            try:
-                # Standard snapshots retain their existing overwrite behavior.
-                expected = previous if service.profile.identifier else None
-                data = write_snapshot(directory, service.filename, value, expected)
-            except (FileExistsError, SnapshotSkipped) as error:
-                print("Skipping {}: {}".format(service.filename, error), file=sys.stderr)
-                continue
-            digest = hashlib.sha256(data).hexdigest()
-            if recorded.get(service.filename) != digest:
-                recorded[service.filename] = digest
-                atomic_write_json(manifest, recorded)
+            atomic_write_json(output_directory / service.filename, value)
         history.prune(now - MAX_TREND_PERIOD_SECONDS - 86400)
 
 

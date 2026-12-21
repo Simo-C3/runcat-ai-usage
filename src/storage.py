@@ -1,9 +1,6 @@
-import errno
-import hashlib
 import json
 import os
 import plistlib
-import secrets
 import stat
 import tempfile
 from pathlib import Path
@@ -57,12 +54,6 @@ def default_output_directory(home: Path) -> Path:
     return monitor_directory(home, "RUNCAT_AI_USAGE_OUTPUT_DIR", home / "RunCatMetrics")
 
 
-def snapshot_manifest(state: Path, output: Path) -> Path:
-    """Keep writers for different destinations independent without storing absolute paths."""
-    key = hashlib.sha256(os.fsencode(output.resolve())).hexdigest()
-    return state / f"profile-snapshots-{key}.json"
-
-
 def read_object(path: Path) -> Optional[Dict[str, Any]]:
     try:
         with path.open(encoding="utf-8") as source:
@@ -91,82 +82,3 @@ def atomic_write_json(path: Path, value: Dict[str, Any]) -> bytes:
         except OSError:
             pass
         raise
-
-
-def open_directory(path: Path, *, create=False) -> int:
-    """Open each component without following links. The caller closes the result."""
-    root, *parts = path.absolute().parts
-    # macOS exposes these system directories through aliases under /.
-    if len(parts) > 1 and parts[0] in ("tmp", "var", "etc"):
-        root = os.path.join(root, parts.pop(0))
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        for part in parts:
-            try:
-                child = os.open(part, flags, dir_fd=fd)
-            except FileNotFoundError:
-                if not create:
-                    raise
-                try:
-                    os.mkdir(part, dir_fd=fd)
-                except FileExistsError:
-                    pass  # A concurrent creator still has to pass O_NOFOLLOW.
-                child = os.open(part, flags, dir_fd=fd)
-            os.close(fd)
-            fd = child
-        return fd
-    except BaseException:
-        os.close(fd)
-        raise
-
-
-class SnapshotSkipped(Exception):
-    """A single snapshot cannot be published safely."""
-
-
-def write_snapshot(directory, name, value, expected_digest):
-    """Keep checks, temporary file and publication in the same opened directory."""
-    try:
-        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
-    except FileNotFoundError:
-        info = None
-    except PermissionError as error:
-        if expected_digest is None:
-            raise
-        raise SnapshotSkipped(f"cannot inspect snapshot: {error}") from error
-    if info is not None:
-        if not stat.S_ISREG(info.st_mode):
-            raise SnapshotSkipped("not a regular snapshot")
-        if expected_digest is not None:
-            if not expected_digest:
-                raise SnapshotSkipped("unmanaged snapshot")
-            try:
-                with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory), "rb") as source:
-                    digest = hashlib.sha256(source.read()).hexdigest()
-            except OSError as error:
-                raise SnapshotSkipped(f"cannot verify snapshot: {error}") from error
-            if digest != expected_digest:
-                raise SnapshotSkipped("edited snapshot")
-
-    data = json_bytes(value)
-    temporary = ".runcat-" + secrets.token_hex(12)
-    fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=directory)
-    try:
-        with os.fdopen(fd, "wb") as output:
-            output.write(data)
-        if info is None and expected_digest is not None:
-            # Only additional profiles require exclusive publication.
-            try:
-                os.link(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
-            except OSError as error:
-                if error.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM):
-                    raise
-                raise SnapshotSkipped("cannot safely create snapshot without hard links") from error
-        else:
-            os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
-            temporary = None
-    finally:
-        if temporary is not None:
-            os.unlink(temporary, dir_fd=directory)
-    return data

@@ -67,7 +67,7 @@ class ClaudeAccountTests(unittest.TestCase):
                 self.assertEqual(self.cli("agents", "run", "claude"), 0)
                 self.assertEqual(run.call_args.args[2]["OTEL_RESOURCE_ATTRIBUTES"], expected)
 
-    def test_shared_settings_are_not_tagged_even_via_real_path(self):
+    def test_shared_settings_are_not_tagged_but_launch_is(self):
         target = self.home / "shared.json"
         target.write_text("{}")
         other = self.home / ".claude-other"
@@ -76,26 +76,38 @@ class ClaudeAccountTests(unittest.TestCase):
             (folder / "settings.json").symlink_to(target)
         for folder in (self.directory, other):
             with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(folder)}):
-                self.assertEqual(self.cli("agents", "setup", "claude", "--config-path", target), 1)
-                self.assertEqual(target.read_text(), "{}")
+                self.assertEqual(self.cli("agents", "setup", "claude", "--config-path", target), 0)
+                self.assertNotIn("runcat.claude_config", target.read_text())
                 with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch("os.execve") as run:
                     self.assertEqual(self.cli("agents", "run", "claude"), 0)
                     tag = hashlib.sha256(str(folder).encode()).hexdigest()[:8]
                     self.assertIn("runcat.claude_config=" + tag, run.call_args.args[2]["OTEL_RESOURCE_ATTRIBUTES"])
 
-    def test_explicit_config_path_cannot_tag_a_linked_directory(self):
-        shared = self.home / "shared"
-        shared.mkdir()
-        original = shared / "settings.json"
-        original.write_text("{}")
-        link = self.home / "linked"
-        link.symlink_to(shared)
+    def test_explicit_config_path_keeps_its_own_profile_tag(self):
+        target = self.directory / "settings.json"
+        target.write_text(json.dumps({"env": {
+            "OTEL_RESOURCE_ATTRIBUTES": "runcat.claude_config=" + self.identifier}}))
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            self.assertEqual(self.cli("agents", "setup", "claude", "--config-path", target), 0)
+        self.assertIn("runcat.claude_config=" + self.identifier, target.read_text())
         with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.directory)}):
-            self.assertEqual(self.cli("agents", "setup", "claude", "--config-path", link / "settings.json"), 1)
-            self.assertEqual(original.read_text(), "{}")
-            self.assertEqual(list(shared.iterdir()), [original])
-            self.assertEqual(self.cli("agents", "setup", "claude", "--config-path", original), 0)
-            self.assertIn(self.identifier, original.read_text())
+            self.assertEqual(self.cli("agents", "setup", "claude", "--config-path", target), 0)
+        self.assertIn("runcat.claude_config=" + self.identifier, target.read_text())
+
+    def test_linked_default_settings_directory_can_be_set_up(self):
+        dotfiles = self.home / "dotfiles"
+        dotfiles.mkdir()
+        (self.home / ".claude").symlink_to(dotfiles)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            self.assertEqual(self.cli("agents", "setup", "claude"), 0)
+        self.assertTrue((dotfiles / "settings.json").is_file())
+
+    def test_non_canonical_config_dir_is_rejected(self):
+        for value in (str(self.directory) + "/", "relative/dir", str(self.directory) + "/../.claude-work"):
+            with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": value}):
+                self.assertEqual(self.cli("agents", "setup", "claude"), 1)
 
     def test_settings_cannot_override_another_profile_or_shadow_launch_tag(self):
         target = self.directory / "settings.json"

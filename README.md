@@ -126,8 +126,8 @@ runcat-ai-usage claude list
 New profiles default to `statusline` and require the status line setup below.
 The default login and existing registrations keep their current source.
 After the next update, add `~/RunCatMetrics/claude-code-work.json` and other
-new files in RunCat Neo. If an additional snapshot name is already taken or
-the generated file was edited, move that file aside to resume updates.
+new files in RunCat Neo. Set `CLAUDE_CONFIG_DIR` to the exact absolute path
+that `claude add` prints, without a trailing slash.
 Names accept 1–48 lowercase letters, digits, hyphens
 and underscores, starting with a letter or digit. Titles and plans are optional
 local labels. Clear a label with `claude set work --plan ""`. Omit the name
@@ -177,9 +177,10 @@ Run setup for each additional login, even if previously configured, and restart 
 CLAUDE_CONFIG_DIR="$HOME/.claude-project" runcat-ai-usage agents setup claude
 ```
 
-For linked settings or a linked config directory, use `agents run claude`
-with the profile’s `CLAUDE_CONFIG_DIR`. Keep `OTEL_RESOURCE_ATTRIBUTES` in the
-shell and out of shared settings so Claude Code can use the per-launch tag.
+`--config-path` outside the active config directory never changes the profile
+tag. For settings shared between profiles, use `agents run claude` with the
+profile’s `CLAUDE_CONFIG_DIR`. Keep `OTEL_RESOURCE_ATTRIBUTES` in the shell and
+out of shared settings so Claude Code can use the per-launch tag.
 
 Untagged activity counts towards the default login. Past activity stays where
 it was recorded. In telemetry mode the bar shows today's total for the first
@@ -342,14 +343,10 @@ Remove the three Custom Metrics sources from RunCat Neo separately.
 
 A normal uninstall retains both directories for reinstallation or a later `--purge`.
 Manual `serve` uses the same output path unless overridden by `--output-dir` or
-`RUNCAT_AI_USAGE_OUTPUT_DIR`. Each destination has its own snapshot hashes.
-If the state path is missing, cleanup skips history and snapshots.
-Use an output path without symlinks, including parent directories. Updates
-and cleanup skip linked paths. Standard macOS aliases such as `/tmp` are allowed.
-Additional profiles require hard links to create new snapshots safely. If the
-volume does not support them, the three standard snapshots still update.
-Only snapshots matching the last recorded hash are removed, including those
-from removed profiles. Linked output directories and files are skipped.
+`RUNCAT_AI_USAGE_OUTPUT_DIR`. If the installed paths are unknown, cleanup uses
+the default locations. `--purge` removes the `codex`, `github-copilot` and
+`claude-code*` snapshots in the output directory, including those of removed
+profiles. Symlinked snapshot files are kept.
 For a custom state directory, automatic cleanup requires an absolute path and
 a directory created by the installer. Only reserved RunCat filenames in verified
 directories are removed. Pre-existing directories, links and unrecognized files

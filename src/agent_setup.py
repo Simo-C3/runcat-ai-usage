@@ -11,7 +11,6 @@ import tempfile
 from pathlib import Path
 
 import claude_accounts
-from storage import open_directory
 
 AGENTS = ("claude", "codex", "copilot", "vscode")
 BASE = "http://127.0.0.1:4318"
@@ -253,15 +252,17 @@ def copilot_launcher():
     return '\n'.join(lines) + '\n'
 
 
-def claude_environment(env):
+def claude_environment(env, identifier=None):
+    """identifier None means the target file's profile is unknown: keep its tag as is."""
     settings = CLAUDE_ENV.copy()
+    if identifier is None:
+        return settings
     key = "OTEL_RESOURCE_ATTRIBUTES"
     existing = env.get(key, "")
     if not isinstance(existing, str):
         raise SetupError("OTEL_RESOURCE_ATTRIBUTES must be a string.")
     items = [part for part in existing.split(",")
              if part and part.partition("=")[0].strip() != claude_accounts.ATTRIBUTE]
-    identifier = claude_accounts.active_id(Path.home())
     if identifier:
         items.append(claude_accounts.ATTRIBUTE + "=" + identifier)
     if items or key in env:
@@ -269,12 +270,11 @@ def claude_environment(env):
     return settings
 
 
-def check_claude_settings(env, *, launching=False):
+def check_claude_settings(env, expected, *, launching=False):
     # A settings-file value normally overrides the launch environment.
     attributes = env.get("OTEL_RESOURCE_ATTRIBUTES")
-    if not isinstance(attributes, str):
+    if not isinstance(attributes, str) or expected is None:
         return
-    expected = claude_accounts.active_id(Path.home())
     tags = []
     for item in attributes.split(","):
         key, _, value = item.partition("=")
@@ -287,14 +287,14 @@ def check_claude_settings(env, *, launching=False):
                          "so agents run can select the active profile.")
 
 
-def desired_text(agent, original):
+def desired_text(agent, original, claude_id=None):
     if agent == 'claude':
         data, _ = json_document(original or '{}')
         env = data.setdefault('env', {})
         if not isinstance(env, dict):
             raise SetupError("Claude settings.env must be an object.")
-        check_claude_settings(env)
-        settings = claude_environment(env)
+        check_claude_settings(env, claude_id)
+        settings = claude_environment(env, claude_id)
         if all(env.get(k) == v for k, v in settings.items()):
             return original
         env.update(settings)
@@ -343,8 +343,8 @@ def run_agent(agent, arguments):
             data, _ = json_document(path.read_text(encoding="utf-8"))
             configured = data.get("env", {})
             if isinstance(configured, dict):
-                check_claude_settings(configured, launching=True)
-        env.update(claude_environment(env))
+                check_claude_settings(configured, claude_accounts.active_id(Path.home()), launching=True)
+        env.update(claude_environment(env, claude_accounts.active_id(Path.home())))
     elif agent == 'copilot':
         env.update(COPILOT_ENV)
     arguments = list(arguments)
@@ -354,19 +354,6 @@ def run_agent(agent, arguments):
         arguments = ['-c', CODEX_OVERRIDE] + arguments
     os.execve(executable, [executable] + arguments, env)
     return 0
-
-
-def check_claude_paths(active, path):
-    for target in {active, path}:
-        if target.is_symlink():
-            raise SetupError("Linked Claude settings may be shared. Use agents run claude.")
-        try:
-            os.close(open_directory(target.parent))
-        except FileNotFoundError:
-            pass  # A new settings directory can be created during setup.
-        except OSError as error:
-            raise SetupError("Use an accessible, unlinked Claude settings directory "
-                             "or agents run claude.") from error
 
 
 def execute(arguments, home):
@@ -381,11 +368,12 @@ def execute(arguments, home):
         for agent in agents:
             active = config_path(home, agent)
             path = custom.expanduser() if custom else active
+            # Tag only the active profile's own settings; another file's owner is unknown.
+            claude_id = (claude_accounts.active_id(home)
+                         if agent == "claude" and path.absolute() == active.absolute() else None)
             try:
-                if agent == "claude" and arguments.agent_action == "setup":
-                    check_claude_paths(active, path)
                 original = path.read_bytes().decode('utf-8') if path.exists() else ''
-                updated = desired_text(agent, original)
+                updated = desired_text(agent, original, claude_id)
                 ready = path.is_file() and original == updated
                 if agent == 'copilot':
                     ready = ready and os.access(path, os.X_OK)
@@ -417,6 +405,6 @@ def execute(arguments, home):
         else:
             print('Local settings only; project settings and policies may override them. Use --doctor to check delivery.')
         return int(bool(failures))
-    except (OSError, UnicodeError, SetupError) as error:
+    except (OSError, UnicodeError, ValueError, SetupError) as error:
         print('Agent setup: {}'.format(error), file=sys.stderr)
         return 1

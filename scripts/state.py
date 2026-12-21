@@ -1,7 +1,6 @@
 """Prepare and purge local state for the installer and uninstaller."""
 
 import errno
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,12 +14,12 @@ from xml.parsers.expat import ExpatError
 
 # The installer runs Python in isolated mode.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from storage import default_output_directory, default_state_directory, open_directory, snapshot_manifest
+from storage import default_output_directory, default_state_directory
 
 
 # Only these names are reserved inside a new, installer-created state directory.
 FILES = {
-    ".": r"(?:history|telemetry)\.db(?:-wal|-shm|-journal)?|(?:display|claude-accounts|profile-snapshots(?:-[0-9a-f]{64})?)\.json",
+    ".": r"(?:history|telemetry)\.db(?:-wal|-shm|-journal)?|(?:display|claude-accounts)\.json",
     "cache": r"(?:codex|github-copilot|claude-code(?:(?:-[0-9a-f]{8})?-[0-9a-f]{16})?)\.json",
     "statusline": r"claude-code(?:-[0-9a-f]{8})?\.json",
     "collector-queue": r"exporter_otlp_http_runcat_metrics",
@@ -106,36 +105,17 @@ def purge_custom(state, marker):
     marker.unlink()
 
 
-def purge_snapshots(output, state):
+def purge_snapshots(output):
+    """The output directory belongs to the monitor: remove its snapshot files by name."""
     try:
-        root = open_directory(output)
+        names = os.listdir(output)
     except FileNotFoundError:
         return
-    except OSError as error:
-        print(f"Kept output directory {output}: {error}", file=sys.stderr)
-        return
-    try:
-        recorded = read_record(state / "profile-snapshots.json")
-        recorded.update(read_record(snapshot_manifest(state, output)))
-        for name in os.listdir(root):
-            if not re.fullmatch(r"(?:codex|github-copilot|claude-code(?:-[a-z0-9][a-z0-9_-]{0,47})?)\.json", name):
-                continue
-            try:
-                info = os.stat(name, dir_fd=root, follow_symlinks=False)
-                expected = recorded.get(name)
-                if not expected or not stat.S_ISREG(info.st_mode):
-                    print(f"Kept unverified snapshot: {output / name}", file=sys.stderr)
-                    continue
-                with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=root), "rb") as source:
-                    digest = hashlib.sha256(source.read()).hexdigest()
-                if digest == expected:
-                    os.unlink(name, dir_fd=root)
-                else:
-                    print(f"Kept edited snapshot: {output / name}", file=sys.stderr)
-            except OSError as error:
-                print(f"Kept snapshot: {error}", file=sys.stderr)
-    finally:
-        os.close(root)
+    for name in names:
+        if re.fullmatch(r"(?:codex|github-copilot|claude-code(?:-[a-z0-9][a-z0-9_-]{0,47})?)\.json", name):
+            path = output / name
+            if path.is_file() and not path.is_symlink():
+                path.unlink()
 
 
 def purge(support, agent):
@@ -151,16 +131,9 @@ def purge(support, agent):
         value = os.environ.get(key) or (installed.get(key) if isinstance(installed, dict) else None)
         return Path(value) if isinstance(value, str) and "\0" not in value and Path(value).is_absolute() else None
 
-    # Missing installation metadata is not evidence of a default installation.
-    state = directory("RUNCAT_AI_USAGE_STATE_DIR")
-    if state is None:
-        print("Skipped state and snapshots: no verified state path.", file=sys.stderr)
-        return
-    output = directory("RUNCAT_AI_USAGE_OUTPUT_DIR")
-    if output is not None and not state.is_symlink():
-        purge_snapshots(output, state)
-    else:
-        print("Skipped snapshots: no verified state or output path.", file=sys.stderr)
+    # Without installation metadata, purge only the default locations.
+    state = directory("RUNCAT_AI_USAGE_STATE_DIR") or support / "state"
+    purge_snapshots(directory("RUNCAT_AI_USAGE_OUTPUT_DIR") or Path.home() / "RunCatMetrics")
     if state == support / "state" and not state.is_symlink():
         if state.is_dir():
             shutil.rmtree(state)
@@ -172,7 +145,7 @@ def purge(support, agent):
         if state.is_symlink() or state.exists():
             print(f"Kept custom or linked state directory: {state}", file=sys.stderr)
             print("Review history.db, telemetry.db, display.json, claude-accounts.json, "
-                  "profile-snapshots*.json, cache, statusline and collector-queue before manual removal.",
+                  "cache, statusline and collector-queue before manual removal.",
                   file=sys.stderr)
 
 
@@ -190,10 +163,7 @@ if __name__ == "__main__":
 
     action, support_root, path = sys.argv[1:4]
     if action == "prepare":
-        try:
-            os.close(open_directory(Path(sys.argv[4]), create=True))
-        except OSError as error:
-            sys.exit(f"Choose a writable output directory without symlinks: {sys.argv[4]} ({error})")
+        Path(sys.argv[4]).mkdir(parents=True, exist_ok=True)
         prepare(Path(path), Path(support_root))
     elif action == "purge":
         purge(Path(support_root), Path(path))

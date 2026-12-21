@@ -14,24 +14,23 @@ done
 rm -f "$SUPPORT_ROOT/bin/otelcol-contrib"
 rm -rf "$APP"
 
-# Retain the monitor's paths outside LaunchAgents for a later --purge.
+# Retain the monitor's paths outside LaunchAgents for --purge, now or later.
 # Never retain the collector plist, which may contain remote credentials.
 SAVED_AGENT="$SUPPORT_ROOT/uninstalled-monitor.plist"
-if [ "${1:-}" = "--purge" ]; then
-    if [ ! -f "$LAUNCH_AGENT" ] && [ -f "$SAVED_AGENT" ] && [ ! -L "$SAVED_AGENT" ]; then
-        LAUNCH_AGENT="$SAVED_AGENT"
-    fi
-    "${RUNCAT_AI_USAGE_PYTHON:-/usr/bin/python3}" -I "$(dirname "$0")/state.py" purge "$SUPPORT_ROOT" "$LAUNCH_AGENT"
-    rm -f "$SAVED_AGENT"
-    rm -rf "$SUPPORT_ROOT/otel"
-    rm -rf "$HOME/Library/Logs/RunCat AI Usage"
-elif [ -f "$LAUNCH_AGENT" ] && [ ! -L "$LAUNCH_AGENT" ]; then
+if [ -f "$LAUNCH_AGENT" ] && [ ! -L "$LAUNCH_AGENT" ]; then
     mkdir -p "$SUPPORT_ROOT"
     mv -f "$LAUNCH_AGENT" "$SAVED_AGENT"
 fi
+# Remove the launchd jobs before anything that can fail.
 for JOB in "$LABEL" "$LABEL.collector" "$LABEL.receiver"; do
     rm -f "$HOME/Library/LaunchAgents/$JOB.plist"
 done
+if [ "${1:-}" = "--purge" ]; then
+    "${RUNCAT_AI_USAGE_PYTHON:-/usr/bin/python3}" -I "$(dirname "$0")/state.py" purge "$SUPPORT_ROOT" "$SAVED_AGENT"
+    rm -f "$SAVED_AGENT"
+    rm -rf "$SUPPORT_ROOT/otel"
+    rm -rf "$HOME/Library/Logs/RunCat AI Usage"
+fi
 
 echo "Uninstalled $APP_NAME."
 echo "Native agent OTel settings and ~/.local/bin/runcat-copilot were kept."

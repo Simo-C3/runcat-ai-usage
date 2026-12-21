@@ -28,7 +28,13 @@ def config_id(directory: Path) -> str:
 
 def active_directory(home: Path) -> Path:
     configured = os.environ.get("CLAUDE_CONFIG_DIR")
-    return Path(configured).expanduser().absolute() if configured else home / ".claude"
+    if not configured:
+        return home / ".claude"
+    # Claude Code hashes the value as written. Refuse spellings that would hash differently.
+    if not os.path.isabs(configured) or os.path.normpath(configured) != configured:
+        raise ValueError("Set CLAUDE_CONFIG_DIR to an absolute path without a trailing slash, "
+                         "'.' or '..' segments: " + configured)
+    return Path(configured)
 
 
 def active_id(home: Path) -> str:
@@ -66,7 +72,7 @@ def configure(args, home, state_directory):
     if args.action == "add":
         if args.name in entries:
             raise ValueError("Claude account label already registered")
-        directory = args.directory.expanduser().absolute()
+        directory = Path(os.path.normpath(args.directory.expanduser().absolute()))
         if not directory.is_dir() or directory == home / ".claude":
             raise ValueError("Choose an existing, non-default Claude config directory")
         entries[args.name] = Profile(config_id(directory))
@@ -95,6 +101,9 @@ def configure(args, home, state_directory):
         return 0
     if args.action != "list":
         REGISTRY.save(state_directory, entries)
+    if args.action == "add":
+        print("Start Claude Code with CLAUDE_CONFIG_DIR={} (exactly this spelling).".format(
+            shlex.quote(str(directory))))
     for name, profile in entries.items():
         filename = "claude-code-{}.json".format(name) if name else "claude-code.json"
         print("{} [{}] {}  {}".format(name or "(default)", profile.source,
