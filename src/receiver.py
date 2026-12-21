@@ -57,7 +57,9 @@ def render(home, output_directory, state_directory, now=None):
                 title = ("トークン 今日 / 1h" if ja else "Tokens today / 1h") if kind == "tokens" else ("推定費用 今日 / 1h" if ja else "Est. cost today / 1h")
                 formatted = "{:,.0f} / {:,.0f}" if kind == "tokens" else "${:,.4f} / ${:,.4f}"
                 value["metrics"].append({"title": title, "formattedValue": formatted.format(item["today"], item["hour"])})
-            if usage is not None and (not success or now - fetched_at > 180):
+            # Status line samples only arrive while Claude Code runs; expired windows are dropped above.
+            stale = not success or (service.profile.source != "statusline" and now - fetched_at > 180)
+            if usage is not None and stale:
                 value["metrics"].append({"title": "状態" if ja else "Status",
                     "formattedValue": "取得失敗・前回値" if ja else "Stale / last known value"})
             if native_only:
@@ -70,7 +72,11 @@ def render(home, output_directory, state_directory, now=None):
                 value["lastUpdatedDate"] = iso_timestamp(last)
             elif fetched_at is None:
                 value["lastUpdatedDate"] = iso_timestamp(0)
-            atomic_write_json(output_directory / service.filename, value)
+            try:
+                atomic_write_json(output_directory / service.filename, value)
+            except OSError as error:
+                # One unwritable card must not stop the others.
+                print("Skipping {}: {}".format(service.filename, error), file=sys.stderr)
         history.prune(now - MAX_TREND_PERIOD_SECONDS - 86400)
 
 

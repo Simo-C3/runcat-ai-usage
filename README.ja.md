@@ -146,11 +146,12 @@ CLIは[インストール済みモニターの保存先](docs/setup.md#4-保存�
 `rate_limits` が届く環境（Pro・Max・Ultra、または支出上限のあるClaude apps gateway）で利用できます。
 TeamやEnterpriseを含め、利用枠が届かない場合は `telemetry` でトークン数や推定費用を確認できます。
 `resets_at` を過ぎた枠は次の表示更新で除外されます。最初の応答前やアイドル時には更新されません。
-最終受信から3分を過ぎた値には前回値と表示します。
+アイドル中も、利用枠のリセットまでは最後の値を「前回値」と表示せずに残します。
 
 ### トークンと推定費用を分ける
 
-追加アカウントごとに次を実行し、Claude Codeを再起動します。以前にOTelを設定した場合も再設定してください。
+`claude add` で登録した後、追加アカウントごとに次を実行し、Claude Codeを再起動します。以前にOTelを設定した場合も再設定してください。
+登録していない `CLAUDE_CONFIG_DIR` の実績は既定アカウントに集計されます。
 
 ```sh
 CLAUDE_CONFIG_DIR="$HOME/.claude-project" runcat-ai-usage agents setup claude

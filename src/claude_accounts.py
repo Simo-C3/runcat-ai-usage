@@ -13,7 +13,7 @@ from pathlib import Path
 from output import rate_value
 from profiles import Profile, ProfileRegistry
 from providers.claude import parse_statusline
-from storage import atomic_write_json
+from storage import atomic_write_json, default_state_directory
 
 
 ATTRIBUTE = "runcat.claude_config"
@@ -40,6 +40,18 @@ def active_directory(home: Path) -> Path:
 def active_id(home: Path) -> str:
     directory = active_directory(home)
     return "" if directory == home / ".claude" else config_id(directory)
+
+
+def registered_id(home: Path, state_directory=None) -> str:
+    """The tag for the active directory, or "" (the default profile) when it is not registered."""
+    identifier = active_id(home)
+    if not identifier:
+        return ""
+    try:
+        entries = REGISTRY.load(state_directory or default_state_directory(home))
+    except (OSError, ValueError):
+        return ""
+    return identifier if any(p.identifier == identifier for p in entries.values()) else ""
 
 
 def add_parser(commands):

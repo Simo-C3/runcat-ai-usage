@@ -17,6 +17,7 @@ from config import DisplayConfig, save_display_config
 from models import Usage
 from providers.claude import claude_profile_key, parse_claude_usage, parse_statusline
 from receiver import render
+from storage import default_output_directory, default_state_directory
 from services import services
 from telemetry_store import TelemetryStore
 
@@ -135,6 +136,31 @@ class ProfileTests(unittest.TestCase):
             self.cli("set", "--source", "telemetry")
             self.assertIsNone(services(self.home, self.state)[0].fetcher)
 
+    def test_pre_050_monitor_and_missing_default_state_use_defaults(self):
+        default = self.home / "Library/Application Support/RunCat AI Usage/state"
+        agent = self.home / "Library/LaunchAgents/dev.runcat.ai-usage.plist"
+        agent.parent.mkdir(parents=True)
+        agent.write_bytes(plistlib.dumps({"EnvironmentVariables": {"RUNCAT_AI_USAGE_OUTPUT_DIR": str(self.output)}}))
+        saved = default.parent / "uninstalled-monitor.plist"
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(default_state_directory(self.home), default)
+            self.assertEqual(default_output_directory(self.home), self.output)
+            agent.unlink()
+            saved.parent.mkdir(parents=True, exist_ok=True)
+            saved.write_bytes(plistlib.dumps({"EnvironmentVariables": {"RUNCAT_AI_USAGE_STATE_DIR": str(default)}}))
+            self.assertFalse(default.exists())
+            self.assertEqual(default_state_directory(self.home), default)
+
+    def test_unwritable_card_does_not_stop_later_cards(self):
+        self.cli("add", "work", self.work)
+        self.output.mkdir()
+        (self.output / "claude-code-work.json").mkdir()
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            render(self.home, self.output, self.state)
+        self.assertIn("claude-code-work.json", errors.getvalue())
+        for name in ("claude-code.json", "codex.json", "github-copilot.json"):
+            self.assertTrue((self.output / name).is_file())
+
     def test_manual_serve_uses_installed_paths(self):
         agent = self.home / "Library/LaunchAgents/dev.runcat.ai-usage.plist"
         agent.parent.mkdir(parents=True)
@@ -186,7 +212,8 @@ class ProfileTests(unittest.TestCase):
             self.assertIsNone(store.quota(catalog[1].key)[1])
         render(self.home, self.output, self.state, self.now + 200)
         card = json.loads((self.output / "claude-code-corp.json").read_text())
-        self.assertIn("Stale", str(card["metrics"]))
+        # An idle Claude Code session is not a failed fetch.
+        self.assertNotIn("Stale", str(card["metrics"]))
         self.assertEqual(card["title"], "SecretTeam")
 
     def test_old_statusline_cannot_publish_to_reused_label_or_default(self):

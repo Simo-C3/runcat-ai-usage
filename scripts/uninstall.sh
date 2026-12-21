@@ -25,9 +25,15 @@ fi
 for JOB in "$LABEL" "$LABEL.collector" "$LABEL.receiver"; do
     rm -f "$HOME/Library/LaunchAgents/$JOB.plist"
 done
+STATUS=0
 if [ "${1:-}" = "--purge" ]; then
-    "${RUNCAT_AI_USAGE_PYTHON:-/usr/bin/python3}" -I "$(dirname "$0")/state.py" purge "$SUPPORT_ROOT" "$SAVED_AGENT"
-    rm -f "$SAVED_AGENT"
+    if "${RUNCAT_AI_USAGE_PYTHON:-/usr/bin/python3}" -I "$(dirname "$0")/state.py" purge "$SUPPORT_ROOT" "$SAVED_AGENT"; then
+        rm -f "$SAVED_AGENT"
+    else
+        # Keep the saved paths so --purge can be retried.
+        echo "Could not remove history and JSON snapshots. Run --purge again after fixing the error." >&2
+        STATUS=1
+    fi
     rm -rf "$SUPPORT_ROOT/otel"
     rm -rf "$HOME/Library/Logs/RunCat AI Usage"
 fi
@@ -39,3 +45,4 @@ echo "remove the runcat-copilot launcher if no longer needed, and restart the ag
 if [ "${1:-}" != "--purge" ]; then
     echo "Usage history and JSON snapshots were kept. Use --purge to remove them."
 fi
+exit "$STATUS"

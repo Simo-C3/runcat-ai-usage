@@ -30,6 +30,7 @@ class RuncatAiUsage < Formula
     SH
     (bin/"runcat-ai-usage-uninstall").write <<~SH
       #!/bin/sh
+      export RUNCAT_AI_USAGE_PYTHON="#{python}"
       exec "#{libexec}/scripts/uninstall.sh" "$@"
     SH
     chmod 0755, bin/"runcat-ai-usage"

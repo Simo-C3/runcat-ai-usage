@@ -55,6 +55,7 @@ class ClaudeAccountTests(unittest.TestCase):
         self.assertIn("../escape", path.read_text())
 
     def test_native_setup_preserves_other_resource_attributes_and_matches_run(self):
+        self.assertEqual(self.cli("claude", "add", "work", self.directory), 0)
         path = self.directory / "settings.json"
         path.write_text('{"env":{"OTEL_RESOURCE_ATTRIBUTES":"team=dev,runcat.claude_config=old"}}')
         expected = "team=dev,runcat.claude_config=" + self.identifier
@@ -72,8 +73,9 @@ class ClaudeAccountTests(unittest.TestCase):
         target.write_text("{}")
         other = self.home / ".claude-other"
         other.mkdir()
-        for folder in (self.directory, other):
+        for name, folder in (("work", self.directory), ("other", other)):
             (folder / "settings.json").symlink_to(target)
+            self.assertEqual(self.cli("claude", "add", name, folder), 0)
         for folder in (self.directory, other):
             with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(folder)}):
                 self.assertEqual(self.cli("agents", "setup", "claude", "--config-path", target), 0)
@@ -84,6 +86,7 @@ class ClaudeAccountTests(unittest.TestCase):
                     self.assertIn("runcat.claude_config=" + tag, run.call_args.args[2]["OTEL_RESOURCE_ATTRIBUTES"])
 
     def test_explicit_config_path_keeps_its_own_profile_tag(self):
+        self.assertEqual(self.cli("claude", "add", "work", self.directory), 0)
         target = self.directory / "settings.json"
         target.write_text(json.dumps({"env": {
             "OTEL_RESOURCE_ATTRIBUTES": "runcat.claude_config=" + self.identifier}}))
@@ -94,6 +97,34 @@ class ClaudeAccountTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.directory)}):
             self.assertEqual(self.cli("agents", "setup", "claude", "--config-path", target), 0)
         self.assertIn("runcat.claude_config=" + self.identifier, target.read_text())
+
+    def test_unregistered_config_dir_counts_towards_default(self):
+        target = self.directory / "settings.json"
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.directory)}):
+            self.assertEqual(self.cli("agents", "setup", "claude"), 0)
+            self.assertNotIn("runcat.claude_config", target.read_text())
+            with mock.patch("shutil.which", return_value="/bin/claude"), mock.patch("os.execve") as run:
+                self.assertEqual(self.cli("agents", "run", "claude"), 0)
+                self.assertNotIn("runcat.claude_config", run.call_args.args[2].get("OTEL_RESOURCE_ATTRIBUTES", ""))
+            self.assertEqual(self.cli("claude", "add", "work", self.directory), 0)
+            self.assertEqual(self.cli("agents", "setup", "claude"), 0)
+            self.assertIn("runcat.claude_config=" + self.identifier, target.read_text())
+
+    def test_setup_keeps_inherited_resource_attributes(self):
+        self.assertEqual(self.cli("claude", "add", "work", self.directory), 0)
+        target = self.directory / "settings.json"
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.directory),
+                                          "OTEL_RESOURCE_ATTRIBUTES": "team=dev"}):
+            self.assertEqual(self.cli("agents", "setup", "claude"), 0)
+        self.assertEqual(json.loads(target.read_text())["env"]["OTEL_RESOURCE_ATTRIBUTES"],
+                         "team=dev,runcat.claude_config=" + self.identifier)
+
+    def test_invalid_config_dir_does_not_stop_other_agents(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": "relative/dir"}), \
+                mock.patch("agent_setup.desired_text", return_value="") as desired, \
+                mock.patch("agent_setup.write_settings", return_value=None):
+            self.assertEqual(self.cli("agents", "setup", "all", "--dry-run"), 1)
+        self.assertEqual({call.args[0] for call in desired.call_args_list}, {"codex", "copilot", "vscode"})
 
     def test_linked_default_settings_directory_can_be_set_up(self):
         dotfiles = self.home / "dotfiles"
@@ -110,6 +141,7 @@ class ClaudeAccountTests(unittest.TestCase):
                 self.assertEqual(self.cli("agents", "setup", "claude"), 1)
 
     def test_settings_cannot_override_another_profile_or_shadow_launch_tag(self):
+        self.assertEqual(self.cli("claude", "add", "work", self.directory), 0)
         target = self.directory / "settings.json"
         original = '{"env":{"OTEL_RESOURCE_ATTRIBUTES":"runcat.claude_config=12345678"}}'
         target.write_text(original)

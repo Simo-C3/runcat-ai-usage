@@ -59,10 +59,13 @@ class UninstallTests(unittest.TestCase):
             for job in ("", ".collector", ".receiver"):
                 (agents / f"dev.runcat.ai-usage{job}.plist").write_bytes(plistlib.dumps({}))
             env = {"HOME": tmp, "PATH": tmp + ":/bin:/usr/bin", "RUNCAT_AI_USAGE_PYTHON": tmp + "/missing"}
+            support = home / "Library/Application Support/RunCat AI Usage"
+            (support / "otel").mkdir(parents=True)
             result = subprocess.run(["/bin/sh", str(script), "--purge"], env=env, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(list(agents.iterdir()), [])
-            self.assertTrue((home / "Library/Application Support/RunCat AI Usage/uninstalled-monitor.plist").exists())
+            self.assertTrue((support / "uninstalled-monitor.plist").exists())
+            self.assertFalse((support / "otel").exists())
 
     def test_custom_state_is_reported_and_default_state_is_untouched(self):
         script = Path(__file__).resolve().parents[1] / "scripts" / "uninstall.sh"
@@ -198,6 +201,26 @@ class CustomStateTests(unittest.TestCase):
         # Without saved paths, only the default locations are purged.
         self.uninstall("--purge")
         self.assertFalse(default.exists())
+
+    def test_tilde_paths_select_the_custom_locations(self):
+        self.prepare()
+        (self.state / "history.db").touch()
+        output = self.home / "Custom Metrics"
+        output.mkdir()
+        (output / "codex.json").write_text("{}")
+        default = self.support / "state"
+        default.mkdir()
+        (default / "history.db").write_text("other")
+        defaults = self.home / "RunCatMetrics"
+        defaults.mkdir(exist_ok=True)
+        (defaults / "codex.json").write_text("other")
+        self.env["RUNCAT_AI_USAGE_STATE_DIR"] = "~/" + self.state.name
+        self.env["RUNCAT_AI_USAGE_OUTPUT_DIR"] = "~/Custom Metrics"
+        self.uninstall("--purge")
+        self.assertFalse((self.state / "history.db").exists())
+        self.assertFalse((output / "codex.json").exists())
+        self.assertEqual((default / "history.db").read_text(), "other")
+        self.assertEqual((defaults / "codex.json").read_text(), "other")
 
     def test_invalid_saved_paths_fall_back_to_default_state(self):
         self.env.pop("RUNCAT_AI_USAGE_STATE_DIR")

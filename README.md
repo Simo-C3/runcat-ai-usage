@@ -167,11 +167,12 @@ Mismatched profiles are rejected. Claude Code supplies [rate_limits](https://cod
 for Pro, Max, Ultra or a Claude apps gateway with a spend limit. For accounts
 without those fields, including Team or Enterprise, use telemetry for activity.
 Windows are dropped on the first refresh after their reset time.
-Idle sessions may stop updating. Values older than three minutes are marked stale.
+Idle sessions stop updating; the last values stay shown, without a stale mark, until their windows reset.
 
 ### Tokens and cost
 
-Run setup for each additional login, even if previously configured, and restart Claude Code.
+After `claude add`, run setup for each additional login, even if previously configured, and restart
+Claude Code. An unregistered `CLAUDE_CONFIG_DIR` keeps counting towards the default login.
 
 ```sh
 CLAUDE_CONFIG_DIR="$HOME/.claude-project" runcat-ai-usage agents setup claude

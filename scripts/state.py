@@ -129,6 +129,8 @@ def purge(support, agent):
 
     def directory(key):
         value = os.environ.get(key) or (installed.get(key) if isinstance(installed, dict) else None)
+        if isinstance(value, str):
+            value = os.path.expanduser(value)
         return Path(value) if isinstance(value, str) and "\0" not in value and Path(value).is_absolute() else None
 
     # Without installation metadata, purge only the default locations.

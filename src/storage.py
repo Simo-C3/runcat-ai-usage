@@ -34,13 +34,18 @@ def monitor_directory(home: Path, key: str, default: Path) -> Path:
             raise ValueError(f"Expected a regular monitor configuration: {agent}")
         try:
             with agent.open("rb") as source:
-                value = plistlib.load(source)["EnvironmentVariables"][key]
+                environment = plistlib.load(source)["EnvironmentVariables"]
+            if key not in environment:
+                # Installers before 0.5.0 never recorded these paths.
+                return default
+            value = environment[key]
             if not isinstance(value, str) or "\0" in value or not Path(value).is_absolute():
                 raise ValueError("expected an absolute path")
         except (KeyError, TypeError, ValueError, ExpatError) as error:
             raise ValueError(f"Invalid {key} in {agent}. Set {key} explicitly.") from error
         directory = Path(value)
-        if agent == saved and key == "RUNCAT_AI_USAGE_STATE_DIR" and not directory.is_dir():
+        if (agent == saved and key == "RUNCAT_AI_USAGE_STATE_DIR"
+                and directory != default and not directory.is_dir()):
             raise ValueError(f"Saved state directory unavailable: {directory}. Set {key} explicitly.")
         return directory
     return default
