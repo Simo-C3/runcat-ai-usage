@@ -56,7 +56,11 @@ class ProfileRegistry:
     def load(self, directory: Path):
         path = directory / self.filename
         entries = {"": Profile()}
-        if not path.exists():
+        # Only a missing registry selects the legacy OAuth default. A broken
+        # link still has a directory entry, and access errors must propagate.
+        try:
+            path.lstat()
+        except FileNotFoundError:
             return entries
         data = read_object(path)
         if data is None:

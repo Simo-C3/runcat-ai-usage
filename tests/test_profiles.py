@@ -65,6 +65,27 @@ class ProfileTests(unittest.TestCase):
         self.cli("set", "work", "--plan", "")
         self.assertEqual(services(self.home, self.state)[1].title, "組織")
 
+    def test_inaccessible_registry_never_enables_oauth(self):
+        self.assertEqual(services(self.home, self.state)[0].profile.source, "oauth")
+        self.cli("set", "--source", "telemetry")
+        registry = self.state / REGISTRY.filename
+        original = registry.read_bytes()
+        with mock.patch.object(Path, "lstat", side_effect=PermissionError), contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(services(self.home, self.state)[0].fetcher)
+            self.cli("set", "--title", "new", expected=1)
+        self.assertEqual(registry.read_bytes(), original)
+
+    def test_broken_registry_link_is_not_a_fresh_install(self):
+        self.state.mkdir()
+        registry = self.state / REGISTRY.filename
+        registry.symlink_to(self.home / "missing")
+        with contextlib.redirect_stderr(io.StringIO()):
+            service = services(self.home, self.state)[0]
+        self.assertEqual(service.profile.source, "telemetry")
+        self.assertIsNone(service.fetcher)
+        self.cli("set", "--title", "new", expected=1)
+        self.assertTrue(registry.is_symlink())
+
     def test_local_sources_never_read_keychain_or_export_titles(self):
         self.cli("set", "--source", "telemetry")
         self.cli("add", "corp", self.work, "--source", "statusline", "--title", "SecretTeam")
@@ -185,6 +206,32 @@ class ProfileTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             render(self.home, self.output, self.state)
         self.assertTrue(target.is_symlink())
+
+    def test_unreadable_snapshot_does_not_block_later_services(self):
+        self.cli("add", "work", self.work)
+        render(self.home, self.output, self.state)
+        managed = self.output / "claude-code-work.json"
+        before = managed.read_bytes()
+        self.cli("set", "work", "--title", "changed")
+        self.cli("add", "other", self.home)
+        unmanaged = self.output / "claude-code-other.json"
+        unmanaged.write_text("personal")
+        (self.output / "codex.json").unlink()
+        real_open = os.open
+
+        def guarded_open(name, *args, **kwargs):
+            if name == unmanaged.name:
+                self.fail("unmanaged snapshot opened")
+            if name == managed.name:
+                raise PermissionError("access denied")
+            return real_open(name, *args, **kwargs)
+
+        with mock.patch("storage.os.open", side_effect=guarded_open), contextlib.redirect_stderr(io.StringIO()) as errors:
+            render(self.home, self.output, self.state)
+        self.assertIn(managed.name, errors.getvalue())
+        self.assertEqual(managed.read_bytes(), before)
+        self.assertEqual(unmanaged.read_text(), "personal")
+        self.assertTrue((self.output / "codex.json").exists())
 
     def test_refresh_skips_linked_directory_and_standard_file(self):
         self.cli("add", "work", self.work)

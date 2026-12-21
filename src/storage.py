@@ -77,13 +77,23 @@ def write_snapshot(directory, name, value, expected_digest):
         info = os.stat(name, dir_fd=directory, follow_symlinks=False)
     except FileNotFoundError:
         info = None
+    except PermissionError as error:
+        if expected_digest is None:
+            raise
+        raise SnapshotSkipped(f"cannot inspect snapshot: {error}") from error
     if info is not None:
         if not stat.S_ISREG(info.st_mode):
             raise SnapshotSkipped("not a regular snapshot")
         if expected_digest is not None:
-            with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory), "rb") as source:
-                if not expected_digest or hashlib.sha256(source.read()).hexdigest() != expected_digest:
-                    raise SnapshotSkipped("unmanaged or edited snapshot")
+            if not expected_digest:
+                raise SnapshotSkipped("unmanaged snapshot")
+            try:
+                with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory), "rb") as source:
+                    digest = hashlib.sha256(source.read()).hexdigest()
+            except OSError as error:
+                raise SnapshotSkipped(f"cannot verify snapshot: {error}") from error
+            if digest != expected_digest:
+                raise SnapshotSkipped("edited snapshot")
 
     data = json_bytes(value)
     temporary = ".runcat-" + secrets.token_hex(12)
