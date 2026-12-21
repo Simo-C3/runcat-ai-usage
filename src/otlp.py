@@ -71,7 +71,6 @@ def quota_resource(service: Service, profile: str, result: CacheResult, now: flo
         metadata = {"amount_kind": usage.amount_kind, "unit": usage.unit,
                     "currency": usage.currency, "decimal_places": usage.decimal_places}
         window_values("primary", usage.percentage, usage.used_amount, usage.limit_amount, metadata)
-        gauge("resets_at", usage.resets_at, unit="s")
         for window in usage.windows:
             gauge("resets_at", window.resets_at, window.key, "s")
             window_values(window.key, window.percentage, None, None, {})

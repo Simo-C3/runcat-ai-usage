@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 from typing import Iterable, Optional
 
-from models import STANDARD_WINDOWS, MonthlyUsage, Usage, UsageWindow, number, window_keys
+from models import WINDOWS, MonthlyUsage, Usage, UsageWindow, number
 from .common import HttpGet, JsonObject, ProviderError, fetch_json, object_value
 
 
@@ -83,7 +83,7 @@ def claude_state_key(home: Path) -> str:
 
 def parse_claude_usage(payload: JsonObject) -> Usage:
     windows = []
-    for key in window_keys(payload):
+    for key in WINDOWS:
         window = object_value(payload.get(key))
         utilization = number(window.get("utilization"))
         if utilization is not None:
@@ -92,13 +92,12 @@ def parse_claude_usage(payload: JsonObject) -> Usage:
     monthly = _monthly_usage(extra_usage)
     if windows:
         return Usage(
-            percentage=max((w.percentage for w in windows if w.key in STANDARD_WINDOWS),
-                           default=max(w.percentage for w in windows)),
+            percentage=max(window.percentage for window in windows),
             windows=tuple(windows),
             monthly=monthly,
         )
 
-    if monthly is None or (monthly.percentage is None and monthly.used_amount is None):
+    if monthly is None or monthly.percentage is None:
         raise ProviderError("Claude plan usage is unavailable")
     return Usage(
         percentage=monthly.percentage,
@@ -123,14 +122,7 @@ def _monthly_usage(extra_usage: JsonObject) -> Optional[MonthlyUsage]:
         return None
 
     enabled = is_enabled if isinstance(is_enabled, bool) else True
-    precision = number(extra_usage.get("decimal_places")) or 0
-    if not 0 <= precision <= 6 or not float(precision).is_integer():
-        raise ProviderError("Invalid Claude currency precision")
-    decimal_places = int(precision)
-    if used_minor is not None and used_minor < 0:
-        raise ProviderError("Invalid Claude usage amount")
-    if limit_minor is not None and limit_minor <= 0:
-        limit_minor = None
+    decimal_places = int(number(extra_usage.get("decimal_places")) or 0)
     scale = 10 ** decimal_places
     percentage = (
         used_minor / limit_minor * 100
@@ -152,30 +144,14 @@ def parse_statusline(payload: JsonObject, now: float) -> Optional[Usage]:
     limits = object_value(object_value(payload).get("rate_limits"))
 
     windows = []
-    for key in STANDARD_WINDOWS:
+    for key in WINDOWS:
         window = object_value(limits.get(key))
         percentage = number(window.get("used_percentage"))
         if percentage is not None:
             windows.append(UsageWindow(key, percentage, number(window.get("resets_at"))))
-    if windows:
-        usage = Usage(max(w.percentage for w in windows), windows=tuple(windows)).active_at(now)
-        if usage is not None:
-            return usage
-
-    spend = object_value(limits.get("spend_limit"))
-    used = number(spend.get("used_usd"))
-    limit = number(spend.get("limit_usd"))
-    percentage = number(spend.get("used_percentage"))
-    if used is not None and used < 0:
-        raise ProviderError("Invalid gateway spend")
-    if limit is not None and limit <= 0:
-        limit = None
-    if percentage is None and used is not None and limit:
-        percentage = used / limit * 100
-    if percentage is None and used is None:
+    if not windows:
         return None
-    return Usage(percentage, used, limit, amount_kind="currency", currency="USD",
-                 decimal_places=2, resets_at=number(spend.get("resets_at"))).active_at(now)
+    return Usage(max(w.percentage for w in windows), windows=tuple(windows)).active_at(now)
 
 
 def collect_claude(home: Path, http_get: HttpGet = fetch_json) -> Usage:

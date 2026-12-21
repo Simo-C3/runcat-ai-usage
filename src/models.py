@@ -1,5 +1,4 @@
 import math
-import re
 from dataclasses import asdict, dataclass, replace
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -7,14 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # A quota sample older than this is shown as stale.
 MAX_AGE_SECONDS = 180
 
-# Model-specific Claude windows may be introduced without a client release.
-STANDARD_WINDOWS = ("five_hour", "seven_day")
-WINDOW_KEY = re.compile(r"(?:five_hour|seven_day)(?:_[a-z0-9_]{1,40})?")
-
-
-def window_keys(keys):
-    additional = sorted(key for key in keys if key not in STANDARD_WINDOWS and WINDOW_KEY.fullmatch(key))
-    return (*STANDARD_WINDOWS, *additional)
+WINDOWS = ("five_hour", "seven_day")
 
 
 @dataclass(frozen=True)
@@ -56,7 +48,7 @@ class MonthlyUsage:
 
 @dataclass(frozen=True)
 class Usage:
-    percentage: Optional[float]
+    percentage: float
     used_amount: Optional[float] = None
     limit_amount: Optional[float] = None
     amount_kind: Optional[str] = None
@@ -65,18 +57,12 @@ class Usage:
     decimal_places: int = 0
     windows: Tuple[UsageWindow, ...] = ()
     monthly: Optional[MonthlyUsage] = None
-    resets_at: Optional[float] = None
 
     def __post_init__(self) -> None:
-        if self.percentage is not None:
-            object.__setattr__(self, "percentage", max(0.0, min(float(self.percentage), 100.0)))
-        elif self.used_amount is None:
-            raise ValueError("Usage needs a percentage or an amount")
+        object.__setattr__(self, "percentage", max(0.0, min(float(self.percentage), 100.0)))
 
     def active_at(self, now: float) -> Optional["Usage"]:
         """Drop expired status line windows without refreshing the observation time."""
-        if self.resets_at is not None and self.resets_at <= now:
-            return None
         windows = tuple(w for w in self.windows if w.resets_at is None or w.resets_at > now)
         if windows == self.windows:
             return self
@@ -90,7 +76,7 @@ class Usage:
     @classmethod
     def from_dict(cls, value: Dict[str, Any]) -> "Usage":
         return cls(
-            percentage=_optional_float(value["percentage"]),
+            percentage=float(value["percentage"]),
             used_amount=_optional_float(value.get("used_amount")),
             limit_amount=_optional_float(value.get("limit_amount")),
             amount_kind=value.get("amount_kind"),
@@ -99,7 +85,6 @@ class Usage:
             decimal_places=int(value.get("decimal_places") or 0),
             windows=_usage_windows(value.get("windows")),
             monthly=_monthly_usage(value.get("monthly")),
-            resets_at=number(value.get("resets_at")),
         )
 
 

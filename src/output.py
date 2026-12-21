@@ -85,17 +85,12 @@ def rate_value(
     usage: Usage,
     config: DisplayConfig = DEFAULT_DISPLAY_CONFIG,
 ) -> str:
-    if usage.percentage is None:
-        if usage.amount_kind == "currency":
-            return currency_value(usage.used_amount, usage.currency, usage.decimal_places)
-        return "{} {}".format(count_value(usage.used_amount), usage.unit).strip()
     formatted = percentage_value(usage.percentage, config.percentage_precision)
-    if config.rate_format == "percentage" or usage.used_amount is None:
-        return formatted
-    if usage.limit_amount is None:
-        if usage.amount_kind == "currency":
-            return "{} · {}".format(formatted, currency_value(
-                usage.used_amount, usage.currency, usage.decimal_places))
+    if (
+        config.rate_format == "percentage"
+        or usage.used_amount is None
+        or usage.limit_amount is None
+    ):
         return formatted
     if usage.amount_kind == "currency":
         used = currency_value(usage.used_amount, usage.currency, usage.decimal_places)
@@ -113,7 +108,7 @@ def monthly_value(
     labels = LABELS[config.language]
     if not monthly.enabled:
         return labels["disabled"]
-    if monthly.percentage is None and monthly.used_amount is None:
+    if monthly.percentage is None:
         return labels["enabled"]
     return rate_value(
         Usage(
@@ -193,7 +188,7 @@ def snapshot(
                 metrics.extend(
                     {
                         "title": WINDOW_LABELS[config.language].get(
-                            window.key, window.key.replace("_", " ")
+                            window.key, window.key
                         ),
                         "formattedValue": percentage_value(
                             window.percentage, config.percentage_precision
@@ -218,8 +213,7 @@ def snapshot(
             else:
                 metrics.append(
                     {
-                        "title": labels["rate"] if usage.percentage is not None else (
-                            "利用額" if config.language == "ja" else "Usage"),
+                        "title": labels["rate"],
                         "formattedValue": rate_value(usage, config),
                     }
                 )
@@ -239,9 +233,9 @@ def snapshot(
                     "formattedValue": trend_value(history),
                 }
             )
-    value["metricsBarValue"] = (
-        percentage_value(usage.percentage, config.percentage_precision)
-        if usage.percentage is not None else rate_value(usage, config)
+    value["metricsBarValue"] = percentage_value(
+        usage.percentage,
+        config.percentage_precision,
     )
     return value
 

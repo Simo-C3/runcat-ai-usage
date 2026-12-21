@@ -132,17 +132,6 @@ class TelemetryTests(unittest.TestCase):
             self.assertEqual(run_once(self.root, self.state, 0), 0)
             export.assert_not_called()
 
-    def test_rolling_window_and_monthly_spend_keep_separate_units(self):
-        for amount in (4, 9):
-            self.now += 60
-            self.ingest(self.quota(Usage(35, windows=(UsageWindow("five_hour", 35),),
-                                         monthly=MonthlyUsage(True, None, amount, None, "USD", 2))))
-            render(self.root, self.output, self.state, self.now)
-        card = json.loads((self.output / "claude-code.json").read_text())
-        self.assertEqual(card["metricsBarValue"], "35%")
-        self.assertEqual(card["metrics"][1]["formattedValue"], "$9.00")
-        self.assertTrue(card["metrics"][2]["formattedValue"].endswith(" / $5.00"))
-
     def test_plan_round_trip_preserves_windows_monthly_amounts_and_timestamp(self):
         usage = Usage(60, windows=(UsageWindow("five_hour", 60), UsageWindow("seven_day", 25)),
                       monthly=MonthlyUsage(True, 20, 2, 10, "USD", 2))

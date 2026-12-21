@@ -115,8 +115,8 @@ runcat-ai-usage claude list
 
 | `--source` | 取得できる情報 |
 | --- | --- |
-| `oauth`（既定のログインで従来から使用） | macOS Keychainを使用。取得できた時間枠、モデル別の枠、月次利用額を表示。非公開の使用量エンドポイントに依存 |
-| `statusline` | Claude Codeがステータスラインに渡す使用率、またはゲートウェイの支出情報。下記の連携が必要 |
+| `oauth`（既定のログインで従来から使用） | macOS Keychainを使用。5時間・7日枠と月次Extra Usageを表示。非公開の使用量エンドポイントに依存 |
+| `statusline` | Claude Codeがステータスラインに渡す5時間・7日枠の使用率。下記の連携が必要 |
 | `telemetry` | Claude CodeがOTelで送信したトークン数・推定費用のみ。APIキーやクラウド経由の利用でも実績が届けば表示可能 |
 
 `statusline` と `telemetry` ではこのツールが対象のClaude認証情報を読みません。
@@ -143,7 +143,7 @@ CLIは[インストール済みモニターの保存先](docs/setup.md#4-保存�
 追加アカウントでは、登録した絶対パスを `CLAUDE_CONFIG_DIR` に設定してClaude Codeを起動してください。
 登録先と実行中のディレクトリが異なる場合は入力を保存しません。既定のアカウントには `work` を付けません。
 [Claude Codeの公式仕様](https://code.claude.com/docs/en/statusline)にある
-`rate_limits` が届く環境（Pro・Max・Ultra、または支出上限のあるClaude apps gateway）で利用できます。
+`rate_limits` が届く環境（Pro・Max・Ultra）で利用できます。
 TeamやEnterpriseを含め、利用枠が届かない場合は `telemetry` でトークン数や推定費用を確認できます。
 `resets_at` を過ぎた枠は次の表示更新で除外されます。最初の応答前やアイドル時には更新されません。
 アイドル中も、利用枠のリセットまでは最後の値を「前回値」と表示せずに残します。

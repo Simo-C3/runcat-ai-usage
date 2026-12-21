@@ -13,9 +13,8 @@ from app import doctor, main, run_once
 from claude_accounts import REGISTRY, config_id
 from cache import read_sample
 from otlp import attribute_values, quota_resource
-from config import DisplayConfig, save_display_config
 from models import Usage
-from providers.claude import claude_profile_key, parse_claude_usage, parse_statusline
+from providers.claude import claude_profile_key, parse_statusline
 from receiver import render
 from storage import default_output_directory, default_state_directory
 from services import services
@@ -290,58 +289,12 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual({p.name for p in real.iterdir()},
                          {"claude-code.json", "claude-code-work.json", "codex.json", "github-copilot.json"})
 
-    def test_gateway_spend_expires_even_without_new_status_input(self):
-        self.cli("add", "work", self.work, "--source", "statusline")
-        service = services(self.home, self.state)[1]
-        self.cli("statusline", "work", payload={"rate_limits": {
-            "spend_limit": {"used_usd": 12, "resets_at": self.now + 5}}})
-        sample = read_sample(service.sample_path, self.now)
-        resource = quota_resource(service, service.state_key(), sample, self.now)
-        with TelemetryStore(self.state) as store:
-            store.ingest({"resourceMetrics": [resource]}, self.now)
-        self.assertIsNone(read_sample(service.sample_path, self.now + 6))
-        render(self.home, self.output, self.state, self.now + 6)
-        card = json.loads((self.output / service.filename).read_text())
-        self.assertEqual(card["metricsBarValue"], "N/A")
-
-    def test_statusline_gateway_and_absent_limits(self):
+    def test_statusline_without_rate_limits_is_ignored(self):
         self.assertIsNone(parse_statusline({}, self.now))
-        for spend, percentage, amount in [
-            ({"used_percentage": 0}, 0, None),
-            ({"used_usd": 20, "limit_usd": 50}, 40, 20),
-            ({"used_usd": 20}, None, 20),
-        ]:
-            usage = parse_statusline({"rate_limits": {"spend_limit": spend}}, self.now)
-            self.assertEqual(usage.percentage, percentage)
-            self.assertEqual(usage.used_amount, amount)
-            self.assertEqual(usage.currency, "USD")
+        self.assertIsNone(parse_statusline({"rate_limits": {"spend_limit": {"used_usd": 20}}}, self.now))
 
     def test_organization_only_key_survives_token_refresh(self):
         a = {"accessToken": "first", "organizationUuid": "org"}
         b = {"accessToken": "refreshed", "organizationUuid": "org"}
         self.assertEqual(claude_profile_key(a), claude_profile_key(b))
 
-    def test_window_and_amount_only_round_trip(self):
-        save_display_config(self.state, DisplayConfig(rows=("rate", "remaining")))
-        limited = parse_claude_usage({"seven_day": {"utilization": 10},
-                                      "seven_day_sonnet": {"utilization": 92},
-                                      "extra_usage": {"used_credits": 5, "monthly_limit": 10}})
-        self.assertEqual(limited.percentage, 10)
-        amount = parse_claude_usage({"extra_usage": {
-            "used_credits": 1234, "decimal_places": 2, "currency": "USD"}})
-        self.assertIsNone(amount.percentage)
-        self.assertEqual(Usage.from_dict(amount.to_dict()), amount)
-        with mock.patch("services.load_claude_credential", return_value={"accessToken": "fixture"}), mock.patch(
-                "services.fetch_claude_usage", side_effect=[limited, amount]):
-            for expected in (limited, amount):
-                self.now += 60
-                with mock.patch("app.services", return_value=services(self.home, self.state)[:1]), mock.patch(
-                        "app.export_metrics") as export, mock.patch("time.time", return_value=self.now):
-                    run_once(self.home, self.state, 0)
-                with TelemetryStore(self.state) as store:
-                    store.ingest(export.call_args.args[0], self.now)
-                    self.assertEqual(store.quota("claude-code")[1], expected)
-        render(self.home, self.output, self.state, self.now)
-        card = json.loads((self.output / "claude-code.json").read_text())
-        self.assertEqual(card["metricsBarValue"], "$12.34")
-        self.assertEqual(card["metrics"], [{"title": "Monthly", "formattedValue": "$12.34"}])
