@@ -83,6 +83,20 @@ class ClaudeAccountTests(unittest.TestCase):
                     tag = hashlib.sha256(str(folder).encode()).hexdigest()[:8]
                     self.assertIn("runcat.claude_config=" + tag, run.call_args.args[2]["OTEL_RESOURCE_ATTRIBUTES"])
 
+    def test_explicit_config_path_cannot_tag_a_linked_directory(self):
+        shared = self.home / "shared"
+        shared.mkdir()
+        original = shared / "settings.json"
+        original.write_text("{}")
+        link = self.home / "linked"
+        link.symlink_to(shared)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.directory)}):
+            self.assertEqual(self.cli("agents", "setup", "claude", "--config-path", link / "settings.json"), 1)
+            self.assertEqual(original.read_text(), "{}")
+            self.assertEqual(list(shared.iterdir()), [original])
+            self.assertEqual(self.cli("agents", "setup", "claude", "--config-path", original), 0)
+            self.assertIn(self.identifier, original.read_text())
+
     def test_settings_cannot_override_another_profile_or_shadow_launch_tag(self):
         target = self.directory / "settings.json"
         original = '{"env":{"OTEL_RESOURCE_ATTRIBUTES":"runcat.claude_config=12345678"}}'

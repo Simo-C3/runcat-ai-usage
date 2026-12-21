@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import io
 import json
 import os
@@ -208,6 +209,32 @@ class ProfileTests(unittest.TestCase):
             render(self.home, self.output, self.state)
         self.assertTrue(link.is_symlink())
         self.assertTrue((self.output / "claude-code-work.json").is_file())
+
+    def test_refresh_does_not_follow_swapped_output_ancestor(self):
+        output = self.output / "nested" / "metrics"
+        render(self.home, output, self.state)
+        self.output.rename(self.home / "old")
+        target = self.home / "other"
+        target.mkdir()
+        self.output.symlink_to(target)
+        with contextlib.redirect_stderr(io.StringIO()):
+            render(self.home, output, self.state)
+            self.assertFalse((target / "nested").exists())
+            output.mkdir(parents=True)
+            personal = output / "codex.json"
+            personal.write_text("personal")
+            render(self.home, output, self.state)
+        self.assertEqual(personal.read_text(), "personal")
+        self.assertEqual(list(output.iterdir()), [personal])
+
+    def test_standard_snapshots_do_not_require_hard_links(self):
+        self.cli("add", "work", self.work)
+        with mock.patch("storage.os.link", side_effect=OSError(errno.ENOTSUP, "unsupported")), \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            render(self.home, self.output, self.state)
+        self.assertIn("claude-code-work.json", errors.getvalue())
+        self.assertEqual({p.name for p in self.output.iterdir()},
+                         {"claude-code.json", "codex.json", "github-copilot.json"})
 
     def test_gateway_spend_expires_even_without_new_status_input(self):
         self.cli("add", "work", self.work, "--source", "statusline")

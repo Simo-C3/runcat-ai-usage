@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 import os
@@ -38,6 +39,38 @@ def atomic_write_json(path: Path, value: Dict[str, Any]) -> bytes:
         raise
 
 
+def open_directory(path: Path, *, create=False) -> int:
+    """Open each component without following links. The caller closes the result."""
+    root, *parts = path.absolute().parts
+    # macOS exposes these system directories through aliases under /.
+    if len(parts) > 1 and parts[0] in ("tmp", "var", "etc"):
+        root = os.path.join(root, parts.pop(0))
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts:
+            try:
+                child = os.open(part, flags, dir_fd=fd)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                try:
+                    os.mkdir(part, dir_fd=fd)
+                except FileExistsError:
+                    pass  # A concurrent creator still has to pass O_NOFOLLOW.
+                child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+class SnapshotSkipped(Exception):
+    """A single snapshot cannot be published safely."""
+
+
 def write_snapshot(directory, name, value, expected_digest):
     """Keep checks, temporary file and publication in the same opened directory."""
     try:
@@ -46,11 +79,11 @@ def write_snapshot(directory, name, value, expected_digest):
         info = None
     if info is not None:
         if not stat.S_ISREG(info.st_mode):
-            raise FileExistsError("not a regular snapshot")
+            raise SnapshotSkipped("not a regular snapshot")
         if expected_digest is not None:
             with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory), "rb") as source:
                 if not expected_digest or hashlib.sha256(source.read()).hexdigest() != expected_digest:
-                    raise FileExistsError("unmanaged or edited snapshot")
+                    raise SnapshotSkipped("unmanaged or edited snapshot")
 
     data = json_bytes(value)
     temporary = ".runcat-" + secrets.token_hex(12)
@@ -58,8 +91,14 @@ def write_snapshot(directory, name, value, expected_digest):
     try:
         with os.fdopen(fd, "wb") as output:
             output.write(data)
-        if info is None:
-            os.link(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
+        if info is None and expected_digest is not None:
+            # Only additional profiles require exclusive publication.
+            try:
+                os.link(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
+            except OSError as error:
+                if error.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM):
+                    raise
+                raise SnapshotSkipped("cannot safely create snapshot without hard links") from error
         else:
             os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
             temporary = None

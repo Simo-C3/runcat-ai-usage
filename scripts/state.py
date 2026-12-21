@@ -13,6 +13,10 @@ import sys
 import tempfile
 from xml.parsers.expat import ExpatError
 
+# The installer runs Python in isolated mode.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from storage import open_directory
+
 
 # Only these names are reserved inside a new, installer-created state directory.
 FILES = {
@@ -104,11 +108,11 @@ def purge_custom(state, marker):
 
 def purge_snapshots(output, recorded):
     try:
-        root = os.open(output, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        root = open_directory(output)
     except FileNotFoundError:
         return
     except OSError as error:
-        print(f"Kept output directory: {error}", file=sys.stderr)
+        print(f"Kept output directory {output}: {error}", file=sys.stderr)
         return
     try:
         for name in os.listdir(root):
@@ -171,8 +175,12 @@ def purge(support, agent):
 
 
 if __name__ == "__main__":
-    action, support_root, path = sys.argv[1:]
+    action, support_root, path = sys.argv[1:4]
     if action == "prepare":
+        try:
+            os.close(open_directory(Path(sys.argv[4]), create=True))
+        except OSError as error:
+            sys.exit(f"Choose a writable output directory without symlinks: {sys.argv[4]} ({error})")
         prepare(Path(path), Path(support_root))
     elif action == "purge":
         purge(Path(support_root), Path(path))

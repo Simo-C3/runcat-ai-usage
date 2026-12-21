@@ -340,7 +340,10 @@ Remove the three Custom Metrics sources from RunCat Neo separately.
 
 A normal uninstall retains the monitor configuration for a later `--purge`.
 If the state path is missing, cleanup skips history and snapshots.
-Snapshot updates also skip symbolic links to output directories or files.
+Use an output path without symlinks, including parent directories. Updates
+and cleanup skip linked paths. Standard macOS aliases such as `/tmp` are allowed.
+Additional profiles require hard links to create new snapshots safely. If the
+volume does not support them, the three standard snapshots still update.
 Only snapshots matching the last recorded hash are removed, including those
 from removed profiles. Linked output directories and files are skipped.
 For a custom state directory, automatic cleanup requires an absolute path and

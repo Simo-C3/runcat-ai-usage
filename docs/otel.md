@@ -102,7 +102,9 @@ runcat-ai-usage agents setup vscode --config-path "$HOME/Library/Application Sup
 ```
 
 不正なJSONや安全に編集できないTOML形式（例: `otel = { ... }` のインラインテーブル）、
-シンボリックリンクのファイルは上書きせずエラーにします。Claudeの設定ディレクトリや
+シンボリックリンクのファイルは上書きせずエラーにします。
+Claudeでは通常の設定先と `--config-path` で指定した編集先の両方について、親ディレクトリまで確認します。
+Claudeの設定ディレクトリや
 `settings.json` がリンクの場合は、実体を指定してもプロファイル固有の設定を書き込みません。
 `all` は一つの対象が失敗しても残りを処理し、
 いずれか失敗した場合は終了コード1を返します。

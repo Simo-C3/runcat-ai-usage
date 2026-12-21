@@ -93,7 +93,7 @@ class CustomStateTests(unittest.TestCase):
 
     def prepare(self):
         subprocess.run([sys.executable, "-I", str(self.scripts / "state.py"), "prepare",
-                        str(self.support), str(self.state)], env=self.env, check=True)
+                        str(self.support), str(self.state), str(self.home / "RunCatMetrics")], env=self.env, check=True)
 
     def uninstall(self, *args):
         return subprocess.run(["/bin/sh", str(self.scripts / "uninstall.sh"), *args],
@@ -168,6 +168,18 @@ class CustomStateTests(unittest.TestCase):
         self.assertIn(str(output), self.uninstall("--purge").stderr)
         for name in ("codex.json", "claude-code-work.json"):
             self.assertTrue((target / name).is_file())
+
+    def test_purge_skips_linked_output_ancestor(self):
+        self.prepare()
+        parent = self.home / "custom"
+        output = parent / "metrics"
+        self.env["RUNCAT_AI_USAGE_OUTPUT_DIR"] = str(output)
+        render(self.home, output, self.state)
+        target = self.home / "other"
+        parent.rename(target)
+        parent.symlink_to(target)
+        self.assertIn(str(output), self.uninstall("--purge").stderr)
+        self.assertTrue((target / "metrics/codex.json").exists())
 
     def test_purge_after_uninstall_uses_saved_paths(self):
         self.prepare()

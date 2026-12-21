@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 import claude_accounts
+from storage import open_directory
 
 AGENTS = ("claude", "codex", "copilot", "vscode")
 BASE = "http://127.0.0.1:4318"
@@ -355,6 +356,19 @@ def run_agent(agent, arguments):
     return 0
 
 
+def check_claude_paths(active, path):
+    for target in {active, path}:
+        if target.is_symlink():
+            raise SetupError("Linked Claude settings may be shared. Use agents run claude.")
+        try:
+            os.close(open_directory(target.parent))
+        except FileNotFoundError:
+            pass  # A new settings directory can be created during setup.
+        except OSError as error:
+            raise SetupError("Use an accessible, unlinked Claude settings directory "
+                             "or agents run claude.") from error
+
+
 def execute(arguments, home):
     try:
         if arguments.agent_action == 'run':
@@ -368,6 +382,8 @@ def execute(arguments, home):
             active = config_path(home, agent)
             path = custom.expanduser() if custom else active
             try:
+                if agent == "claude" and arguments.agent_action == "setup":
+                    check_claude_paths(active, path)
                 original = path.read_bytes().decode('utf-8') if path.exists() else ''
                 updated = desired_text(agent, original)
                 ready = path.is_file() and original == updated
@@ -378,9 +394,6 @@ def execute(arguments, home):
                     failures += int(not ready)
                 elif ready:
                     print('UNCHANGED {}: {}'.format(agent, path))
-                elif agent == "claude" and (active.is_symlink() or active.parent.is_symlink()):
-                    raise SetupError("Linked Claude settings may be shared. Use separate settings.json "
-                                     "files or agents run claude with OTEL_RESOURCE_ATTRIBUTES unset in settings.")
                 elif path.is_symlink():
                     raise SetupError("Symlink settings are not replaced; pass --config-path with the real file.")
                 elif arguments.dry_run:

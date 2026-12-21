@@ -14,7 +14,7 @@ from config import MAX_TREND_PERIOD_SECONDS, load_display_config, trend_period_s
 from history import HistoryStore
 from output import iso_timestamp, snapshot
 from services import services
-from storage import atomic_write_json, read_object, write_snapshot
+from storage import SnapshotSkipped, atomic_write_json, open_directory, read_object, write_snapshot
 from telemetry_store import TelemetryStore
 
 
@@ -23,12 +23,11 @@ MAX_REQUEST_BYTES = 8 * 1024 * 1024
 
 def render(home, output_directory, state_directory, now=None):
     try:
-        output_directory.mkdir(parents=True, exist_ok=True)
-        directory = os.open(output_directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        directory = open_directory(output_directory, create=True)
     except OSError as error:
-        if error.errno not in (errno.ELOOP, errno.ENOTDIR, errno.EEXIST) or not output_directory.is_symlink():
+        if error.errno not in (errno.ELOOP, errno.ENOTDIR):
             raise
-        print(f"Skipping linked output directory: {output_directory}", file=sys.stderr)
+        print(f"Skipping linked or invalid output directory: {output_directory}", file=sys.stderr)
         return
     try:
         _render(home, directory, state_directory, now)
@@ -95,7 +94,7 @@ def _render(home, directory, state_directory, now):
                 # Standard snapshots retain their existing overwrite behavior.
                 expected = previous if service.profile.identifier else None
                 data = write_snapshot(directory, service.filename, value, expected)
-            except FileExistsError as error:
+            except (FileExistsError, SnapshotSkipped) as error:
                 print("Skipping {}: {}".format(service.filename, error), file=sys.stderr)
                 continue
             digest = hashlib.sha256(data).hexdigest()
