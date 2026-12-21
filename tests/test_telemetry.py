@@ -318,7 +318,7 @@ class CollectorIntegrationTests(unittest.TestCase):
             for i in range(2):
                 state = root / str(i) / "state"
                 state.mkdir(parents=True)
-                (state / "claude-accounts.json").write_text('{"work":"1234abcd"}')
+                (state / "claude-accounts.json").write_text('{"work":{"identifier":"1234abcd"}}')
             servers = [make_server(root, root / str(i) / "output", root / str(i) / "state", 0) for i in range(2)]
             threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in servers]
             for thread in threads:
