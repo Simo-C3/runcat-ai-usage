@@ -110,6 +110,83 @@ each source in the Metrics Bar to show its current rate in the menu bar.
 
 Re-run `./scripts/install.sh` to update a manual installation.
 
+## Claude Code profiles and data sources
+
+The default login keeps `claude-code.json`. Register additional logins using
+the same absolute `CLAUDE_CONFIG_DIR` spelling used to sign in. From a source
+checkout, substitute `python3 src/runcat_ai_usage.py` for `runcat-ai-usage`.
+
+```sh
+runcat-ai-usage claude set --title Personal --plan Pro
+runcat-ai-usage claude add work "$HOME/.claude-work" --title Work --plan Max
+runcat-ai-usage claude add project "$HOME/.claude-project" --source telemetry
+runcat-ai-usage claude list
+```
+
+New profiles default to `statusline` and require the status line setup below.
+The default login and existing registrations keep their current source.
+After the next update, add `~/RunCatMetrics/claude-code-work.json` and other
+new files in RunCat Neo. Set `CLAUDE_CONFIG_DIR` to the exact absolute path
+that `claude add` prints, without a trailing slash.
+Names accept 1–48 lowercase letters, digits, hyphens
+and underscores, starting with a letter or digit. Titles and plans are optional
+local labels. Clear a label with `claude set work --plan ""`. Omit the name
+from `set` to change the default profile.
+
+| Source | What the monitor uses |
+| --- | --- |
+| `oauth` (existing default) | macOS Keychain and an unofficial usage endpoint. Shows the 5-hour and 7-day windows and monthly Extra Usage |
+| `statusline` | 5-hour and 7-day rate limits supplied by Claude Code through the command below |
+| `telemetry` | Tokens and estimated cost emitted by Claude Code, including API or cloud setups that send these metrics |
+
+The last two sources skip Claude credential lookup for that profile. OAuth
+uses an unofficial endpoint. Review [Anthropic’s credential use rules](https://code.claude.com/docs/en/legal-and-compliance).
+To switch the default login, run `runcat-ai-usage claude set --source statusline` or `runcat-ai-usage claude set --source telemetry`.
+These profiles do not retrieve organization-wide bills.
+
+### Status line
+
+Run `runcat-ai-usage claude set work --source statusline` and add this entry
+to that profile’s Claude Code settings. Use an absolute executable path if needed.
+
+```json
+{"statusLine":{"type":"command","command":"runcat-ai-usage claude statusline work"}}
+```
+
+The CLI uses the installed monitor’s state directory unless you set
+`--state-dir` or `RUNCAT_AI_USAGE_STATE_DIR` (in that order of precedence).
+For a custom state directory, use the JSON printed by `claude add` or
+`claude set --source statusline`. It includes the absolute `--state-dir` path.
+
+To keep an existing status line, have its script pass a copy of its input JSON
+to `runcat-ai-usage claude statusline work --quiet`. Omit `work` for the default
+login. Launch Claude Code with the registered absolute `CLAUDE_CONFIG_DIR`.
+Mismatched profiles are rejected. Claude Code supplies [rate_limits](https://code.claude.com/docs/en/statusline)
+for Pro, Max and Ultra. For accounts
+without those fields, including Team or Enterprise, use telemetry for activity.
+Windows are dropped on the first refresh after their reset time.
+Idle sessions stop updating; the last values stay shown, without a stale mark, until their windows reset.
+
+### Tokens and cost
+
+After `claude add`, run setup for each additional login, even if previously configured, and restart
+Claude Code. An unregistered `CLAUDE_CONFIG_DIR` keeps counting towards the default login.
+
+```sh
+CLAUDE_CONFIG_DIR="$HOME/.claude-project" runcat-ai-usage agents setup claude
+```
+
+`--config-path` outside the active config directory never changes the profile
+tag. For settings shared between profiles, use `agents run claude` with the
+profile’s `CLAUDE_CONFIG_DIR`. Keep `OTEL_RESOURCE_ATTRIBUTES` in the shell and
+out of shared settings so Claude Code can use the per-launch tag.
+
+Untagged activity counts towards the default login. Past activity stays where
+it was recorded. In telemetry mode the bar shows today's total for the first
+configured row with data among `tokens` and `cost`. Use
+`runcat-ai-usage claude remove project` to stop tracking a profile. Existing
+snapshots, history and agent settings remain. Remove unused agent settings separately.
+
 ## What each value means
 
 | Row | Meaning |
@@ -262,6 +339,15 @@ runcat-ai-usage-uninstall --purge
 ```
 
 Remove the three Custom Metrics sources from RunCat Neo separately.
+
+A normal uninstall retains both directories for reinstallation or a later `--purge`.
+Manual `serve` uses the same output path unless overridden by `--output-dir` or
+`RUNCAT_AI_USAGE_OUTPUT_DIR`. If the installed paths are unknown, cleanup uses
+the default locations. `--purge` removes the `codex`, `github-copilot` and
+`claude-code*` snapshots in the output directory, including those of removed
+profiles. Symlinked snapshot files are kept.
+A custom state directory is never removed automatically: `--purge` prints its
+path so you can delete it yourself.
 
 Even with `--purge`, native agent OTel settings, backups, and the Copilot launcher
 remain. There is no automatic agent-settings removal command yet. Before

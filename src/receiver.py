@@ -9,6 +9,7 @@ from pathlib import Path
 
 from config import MAX_TREND_PERIOD_SECONDS, load_display_config, trend_period_seconds
 from history import HistoryStore
+from models import MAX_AGE_SECONDS
 from output import iso_timestamp, snapshot
 from services import services
 from storage import atomic_write_json
@@ -22,8 +23,11 @@ def render(home, output_directory, state_directory, now=None):
     now = time.time() if now is None else now
     config = load_display_config(state_directory)
     with TelemetryStore(state_directory) as store, HistoryStore(state_directory / "history.db") as history:
-        for service in services(home):
-            profile, usage, fetched_at, success = store.quota(service.key)
+        for service in services(home, state_directory):
+            native_only = service.profile.source == "telemetry"
+            profile, usage, fetched_at, success = store.quota(service.quota_key)
+            if usage is not None:
+                usage = usage.active_at(now)
             history.record(profile, usage, fetched_at)
             summary = (history.summary(profile, now, trend_period_seconds(config.trend_period))
                        if usage is not None and usage.used_amount is not None else None)
@@ -32,6 +36,8 @@ def render(home, output_directory, state_directory, now=None):
             value["metrics"] = []
             totals = store.totals(service.key, now)
             for kind in config.rows:
+                if native_only and kind not in ("tokens", "cost"):
+                    continue
                 if kind in ("rate", "change", "trend"):
                     value["metrics"].extend(snapshot(service.title, service.symbol, usage,
                         fetched_at, summary, replace(config, rows=(kind,)))["metrics"])
@@ -46,13 +52,26 @@ def render(home, output_directory, state_directory, now=None):
                 title = ("トークン 今日 / 1h" if ja else "Tokens today / 1h") if kind == "tokens" else ("推定費用 今日 / 1h" if ja else "Est. cost today / 1h")
                 formatted = "{:,.0f} / {:,.0f}" if kind == "tokens" else "${:,.4f} / ${:,.4f}"
                 value["metrics"].append({"title": title, "formattedValue": formatted.format(item["today"], item["hour"])})
-            if usage is not None and (not success or now - fetched_at > 180):
+            # Status line samples only arrive while Claude Code runs; expired windows are dropped above.
+            stale = not success or (service.profile.source != "statusline" and now - fetched_at > MAX_AGE_SECONDS)
+            if usage is not None and stale:
                 value["metrics"].append({"title": "状態" if ja else "Status",
                     "formattedValue": "取得失敗・前回値" if ja else "Stale / last known value"})
-            # Native activity must never refresh the quota's timestamp.
-            if fetched_at is None:
+            if native_only:
+                visible = [kind for kind in config.rows if kind in totals]
+                if visible:
+                    first = visible[0]
+                    today = totals[first]["today"]
+                    value["metricsBarValue"] = ("{:,.0f}" if first == "tokens" else "${:,.4f}").format(today)
+                last = max((item["last_received"] for item in totals.values()), default=0)
+                value["lastUpdatedDate"] = iso_timestamp(last)
+            elif fetched_at is None:
                 value["lastUpdatedDate"] = iso_timestamp(0)
-            atomic_write_json(output_directory / service.filename, value)
+            try:
+                atomic_write_json(output_directory / service.filename, value)
+            except OSError as error:
+                # One unwritable card must not stop the others.
+                print("Skipping {}: {}".format(service.filename, error), file=sys.stderr)
         history.prune(now - MAX_TREND_PERIOD_SECONDS - 86400)
 
 
@@ -72,7 +91,7 @@ def make_server(home: Path, output_directory: Path, state_directory: Path, port=
                 return
             with TelemetryStore(state_directory) as store:
                 native = {}
-                for service in services(home):
+                for service in services(home, state_directory):
                     values = store.totals(service.key, time.time())
                     native[service.key] = max((item["last_received"] for item in values.values()), default=None)
                 self.reply(200, dict(store.health(), status="ok", native_last_received=native))
@@ -94,7 +113,7 @@ def make_server(home: Path, output_directory: Path, state_directory: Path, port=
                     return
                 payload = json.loads(self.rfile.read(size))
                 with TelemetryStore(state_directory) as store:
-                    store.ingest(payload, time.time())
+                    rejected = store.ingest(payload, time.time())
             except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
                 self.reply(400, {"message": "Invalid OTLP metrics payload"})
                 return
@@ -108,7 +127,10 @@ def make_server(home: Path, output_directory: Path, state_directory: Path, port=
                 print("Snapshot update failed: {}".format(type(error).__name__), file=sys.stderr)
                 self.reply(503, {})
                 return
-            self.reply(200, {})
+            self.reply(200, {"partialSuccess": {
+                "rejectedDataPoints": str(rejected),
+                "errorMessage": "Invalid Claude config identifier",
+            }} if rejected else {})
 
         def setup(self):
             super().setup()

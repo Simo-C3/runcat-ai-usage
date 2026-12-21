@@ -6,24 +6,34 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
+import claude_accounts
 from config import MAX_TREND_PERIOD_SECONDS
 from history import local_midnight
-from models import MonthlyUsage, Usage, UsageWindow
+from models import WINDOWS, MonthlyUsage, Usage, UsageWindow
 from otlp import SCOPE, attribute_values, finite
 
 
 PROVIDERS = ("claude-code", "codex", "github-copilot")
-PLAN_METRICS = {"fetch.success", "fetched_at", "utilization", "remaining_percent",
+PLAN_METRICS = {"fetch.success", "fetched_at", "resets_at", "utilization", "remaining_percent",
                 "used", "limit", "remaining", "enabled"}
 
 
-def native_metric(name, resource, point_attributes):
+def claude_key(resource):
+    identifier = resource.get(claude_accounts.ATTRIBUTE)
+    if claude_accounts.ATTRIBUTE not in resource:
+        return "claude-code"
+    if not isinstance(identifier, str) or not claude_accounts.CONFIG_ID.fullmatch(identifier):
+        return None
+    return "claude-code-" + identifier
+
+
+def native_metric(name, resource, point_attributes, claude_provider):
     """Map only documented measurements, avoiding cached/reasoning token overlap."""
     service = str(resource.get("service.name", ""))
     if name == "claude_code.token.usage":
-        return "claude-code", "tokens"
+        return claude_provider, "tokens"
     if name == "claude_code.cost.usage":
-        return "claude-code", "cost"
+        return claude_provider, "cost"
     if name in ("turn.token_usage", "codex.turn.token_usage") and "codex" in service.lower():
         if point_attributes.get("token_type") in ("input", "output"):
             return "codex", "tokens"
@@ -65,8 +75,10 @@ class TelemetryStore:
     def ingest(self, payload, now):
         if not isinstance(payload, dict) or not isinstance(payload.get("resourceMetrics", []), list):
             raise ValueError("expected an OTLP metrics object")
+        rejected = accepted = 0
         for resource_metric in payload.get("resourceMetrics", []):
             resource = attribute_values(resource_metric.get("resource", {}).get("attributes", []))
+            claude_provider = claude_key(resource)
             for scope in resource_metric.get("scopeMetrics", []):
                 for metric in scope.get("metrics", []):
                     name = metric.get("name", "")
@@ -84,11 +96,20 @@ class TelemetryStore:
                         if name.startswith(SCOPE + ".") and kind == "gauge":
                             short_name = name[len(SCOPE) + 1:]
                             window = attrs.get("window", "primary")
-                            if short_name not in PLAN_METRICS or window not in ("primary", "five_hour", "seven_day", "monthly"):
+                            if short_name not in PLAN_METRICS or not isinstance(window, str):
+                                continue
+                            if window not in ("primary", "monthly", *WINDOWS):
                                 continue
                             provider, profile = resource.get("ai.provider"), resource.get("runcat.profile")
                             if provider not in PROVIDERS or not isinstance(profile, str) or not profile:
                                 continue
+                            if provider == "claude-code":
+                                if claude_provider is None:
+                                    rejected += 1
+                                    continue
+                                provider = claude_provider
+                            if resource.get("runcat.source") == "statusline":
+                                provider += "-statusline"
                             value = finite(point.get("asDouble", point.get("asInt")))
                             if value < 0 or (short_name in ("utilization", "remaining_percent") and value > 100):
                                 raise ValueError("invalid plan value")
@@ -103,9 +124,13 @@ class TelemetryStore:
                                 WHERE excluded.stamp >= quota.stamp
                             """, (provider, profile, short_name, window,
                                   stamp, value, json.dumps(attrs)))
+                            accepted += 1
                         else:
-                            mapped = native_metric(name, resource, attrs)
+                            mapped = native_metric(name, resource, attrs, claude_provider)
                             if mapped and kind in ("sum", "histogram", "exponentialHistogram"):
+                                if mapped[0] is None:
+                                    rejected += 1
+                                    continue
                                 value = finite(point.get("sum") if kind != "sum" else point.get("asDouble", point.get("asInt")))
                                 identity = json.dumps([resource, scope.get("scope", {}), name, kind,
                                                        data.get("aggregationTemporality"), attrs,
@@ -113,11 +138,16 @@ class TelemetryStore:
                                                        if int(data.get("aggregationTemporality", 0)) == 2 else None], sort_keys=True)
                                 stream = hashlib.sha256(identity.encode()).hexdigest()
                                 self.record_increment(stream, mapped, point, data, stamp, value)
+                                accepted += 1
+        if rejected and not accepted:
+            raise ValueError("Invalid Claude config identifier")
         self.db.execute("INSERT OR REPLACE INTO health VALUES ('received_at', ?)", (now,))
         before = int((now - MAX_TREND_PERIOD_SECONDS - 86400) * 1e9)
         self.db.execute("DELETE FROM increments WHERE stamp < ?", (before,))
         self.db.execute("DELETE FROM streams WHERE end < ?", (before,))
         self.db.execute("DELETE FROM quota WHERE stamp < ?", (before,))
+
+        return rejected
 
     def record_increment(self, stream, mapped, point, data, stamp, value):
         if value < 0:
@@ -166,8 +196,8 @@ class TelemetryStore:
             item = points.get((name, window))
             return item[1] if item and item[0] == stamp else None
 
-        windows = tuple(UsageWindow(window, get("utilization", window))
-                        for window in ("five_hour", "seven_day") if get("utilization", window) is not None)
+        windows = tuple(UsageWindow(window, get("utilization", window), get("resets_at", window))
+                        for window in WINDOWS if get("utilization", window) is not None)
         monthly = None
         if get("enabled", "monthly") is not None:
             item = points.get(("utilization", "monthly")) or points.get(("used", "monthly"))
@@ -178,7 +208,12 @@ class TelemetryStore:
         usage = Usage(percentage, get("used"), get("limit"), metadata.get("amount_kind"),
                       metadata.get("unit", ""), metadata.get("currency", ""),
                       int(metadata.get("decimal_places", 0)), windows, monthly)
-        return profile, usage, stamp / 1e9, bool(success)
+        observed_at = stamp / 1e9
+        if provider.endswith("-statusline"):
+            fetched = get("fetched_at")
+            if fetched is not None and 0 < fetched <= observed_at + 60:
+                observed_at = fetched
+        return profile, usage, observed_at, bool(success)
 
     def totals(self, provider, now):
         today = local_midnight(datetime.fromtimestamp(now).astimezone().date())

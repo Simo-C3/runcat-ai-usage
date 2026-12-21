@@ -10,6 +10,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import claude_accounts
+
 AGENTS = ("claude", "codex", "copilot", "vscode")
 BASE = "http://127.0.0.1:4318"
 METRICS = BASE + "/v1/metrics"
@@ -64,7 +66,7 @@ def add_parser(commands):
 
 def config_path(home, agent):
     if agent == "claude":
-        return Path(os.environ.get("CLAUDE_CONFIG_DIR", str(home / ".claude"))).expanduser() / "settings.json"
+        return claude_accounts.active_directory(home) / "settings.json"
     if agent == "codex":
         return Path(os.environ.get("CODEX_HOME", str(home / ".codex"))).expanduser() / "config.toml"
     if agent == "copilot":
@@ -250,15 +252,55 @@ def copilot_launcher():
     return '\n'.join(lines) + '\n'
 
 
-def desired_text(agent, original):
+def claude_environment(env, identifier=None, inherited=""):
+    """identifier None means the target file's profile is unknown: keep its tag as is."""
+    settings = CLAUDE_ENV.copy()
+    if identifier is None:
+        return settings
+    key = "OTEL_RESOURCE_ATTRIBUTES"
+    # A settings value replaces the shell's, so start from the shell's when the file has none.
+    existing = env.get(key, inherited)
+    if not isinstance(existing, str):
+        raise SetupError("OTEL_RESOURCE_ATTRIBUTES must be a string.")
+    items = [part for part in existing.split(",")
+             if part and part.partition("=")[0].strip() != claude_accounts.ATTRIBUTE]
+    if identifier:
+        items.append(claude_accounts.ATTRIBUTE + "=" + identifier)
+    if items or key in env:
+        settings[key] = ",".join(items)
+    return settings
+
+
+def check_claude_settings(env, expected, tag=None, *, launching=False):
+    """expected: the active directory's ID; tag: the ID to apply ("" until registered)."""
+    # A settings-file value normally overrides the launch environment.
+    attributes = env.get("OTEL_RESOURCE_ATTRIBUTES")
+    if not isinstance(attributes, str) or expected is None:
+        return
+    tags = []
+    for item in attributes.split(","):
+        key, _, value = item.partition("=")
+        if key.strip() == claude_accounts.ATTRIBUTE:
+            tags.append(value.strip())
+    if any(tag != expected and claude_accounts.CONFIG_ID.fullmatch(tag) for tag in tags):
+        raise SetupError("Claude settings belong to another profile. Use separate settings.json files.")
+    if launching and tags != ([tag] if tag else []):
+        raise SetupError("Move OTEL_RESOURCE_ATTRIBUTES from Claude settings to the shell "
+                         "so agents run can select the active profile.")
+
+
+def desired_text(agent, original, claude_ids=(None, None)):
     if agent == 'claude':
+        expected, tag = claude_ids
         data, _ = json_document(original or '{}')
         env = data.setdefault('env', {})
         if not isinstance(env, dict):
             raise SetupError("Claude settings.env must be an object.")
-        if all(env.get(k) == v for k, v in CLAUDE_ENV.items()):
+        check_claude_settings(env, expected)
+        settings = claude_environment(env, tag, os.environ.get("OTEL_RESOURCE_ATTRIBUTES", ""))
+        if all(env.get(k) == v for k, v in settings.items()):
             return original
-        env.update(CLAUDE_ENV)
+        env.update(settings)
         return json.dumps(data, ensure_ascii=False, indent=2) + '\n'
     if agent == 'codex':
         return merge_codex(original)
@@ -293,13 +335,20 @@ def write_settings(path, original, updated, executable=False):
     return backup
 
 
-def run_agent(agent, arguments):
+def run_agent(agent, arguments, state_directory=None):
     executable = shutil.which(agent)
     if executable is None:
         raise SetupError("{} is not installed or is not on PATH.".format(agent))
     env = os.environ.copy()
     if agent == 'claude':
-        env.update(CLAUDE_ENV)
+        path = config_path(Path.home(), agent)
+        tag = claude_accounts.registered_id(Path.home(), state_directory)
+        if path.is_file():
+            data, _ = json_document(path.read_text(encoding="utf-8"))
+            configured = data.get("env", {})
+            if isinstance(configured, dict):
+                check_claude_settings(configured, claude_accounts.active_id(Path.home()), tag, launching=True)
+        env.update(claude_environment(env, tag))
     elif agent == 'copilot':
         env.update(COPILOT_ENV)
     arguments = list(arguments)
@@ -312,19 +361,29 @@ def run_agent(agent, arguments):
 
 
 def execute(arguments, home):
+    state_directory = arguments.state_dir.expanduser() if getattr(arguments, "state_dir", None) else None
     try:
         if arguments.agent_action == 'run':
-            return run_agent(arguments.agent, arguments.agent_args)
+            return run_agent(arguments.agent, arguments.agent_args, state_directory)
         custom = arguments.config_path
         if custom and arguments.agent in ('all', 'copilot'):
             raise SetupError("--config-path requires one of claude, codex, vscode.")
         agents = AGENTS if arguments.agent == 'all' else (arguments.agent,)
         failures = 0
         for agent in agents:
-            path = custom.expanduser() if custom else config_path(home, agent)
+            path = custom.expanduser() if custom else agent
             try:
+                active = config_path(home, agent)
+                path = custom.expanduser() if custom else active
+                claude_ids = (None, None)
+                # Tag only the active profile's own settings; another file's owner is unknown.
+                if agent == "claude" and path.absolute() == active.absolute():
+                    claude_ids = (claude_accounts.active_id(home), claude_accounts.registered_id(home, state_directory))
+                    if claude_ids[0] and not claude_ids[1] and arguments.agent_action == "setup":
+                        print("NOTE claude: CLAUDE_CONFIG_DIR is not registered; activity counts towards "
+                              "the default profile. Run `claude add`, then setup again.")
                 original = path.read_bytes().decode('utf-8') if path.exists() else ''
-                updated = desired_text(agent, original)
+                updated = desired_text(agent, original, claude_ids)
                 ready = path.is_file() and original == updated
                 if agent == 'copilot':
                     ready = ready and os.access(path, os.X_OK)
@@ -344,7 +403,7 @@ def execute(arguments, home):
                         print('  Backup: {}'.format(backup))
                 if agent == 'copilot':
                     print('  Launch with {} (plain copilot is unchanged).'.format(shlex.quote(str(path))))
-            except SetupError as error:
+            except (SetupError, ValueError) as error:
                 print('ERROR {}: {}: {}'.format(agent, path, error), file=sys.stderr)
                 failures += 1
             except (OSError, UnicodeError):
@@ -356,6 +415,6 @@ def execute(arguments, home):
         else:
             print('Local settings only; project settings and policies may override them. Use --doctor to check delivery.')
         return int(bool(failures))
-    except (OSError, SetupError) as error:
+    except (OSError, UnicodeError, ValueError, SetupError) as error:
         print('Agent setup: {}'.format(error), file=sys.stderr)
         return 1

@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 from typing import Iterable, Optional
 
-from models import MonthlyUsage, Usage, UsageWindow, number
+from models import WINDOWS, MonthlyUsage, Usage, UsageWindow, number
 from .common import HttpGet, JsonObject, ProviderError, fetch_json, object_value
 
 
@@ -27,13 +27,13 @@ def _claude_oauth(credential: JsonObject) -> JsonObject:
     return oauth
 
 
-def load_claude_credential(home: Path) -> JsonObject:
+def load_claude_credential(home: Path, config_id: str = "") -> JsonObject:
     credentials = subprocess.run(
         [
             "/usr/bin/security",
             "find-generic-password",
             "-s",
-            "Claude Code-credentials",
+            "Claude Code-credentials" + ("-" + config_id if config_id else ""),
             "-w",
         ],
         check=True,
@@ -64,14 +64,12 @@ def claude_profile_key(credential: JsonObject) -> str:
             "organization_uuid",
         ),
     )
+    # Never key on tokens when an identifier exists: they rotate on refresh.
     credential_identifier = (
-        "account={};organization={}".format(
-            account_identifier, organization_identifier
-        )
+        "account={};organization={}".format(account_identifier, organization_identifier)
         if account_identifier or organization_identifier
         else _credential_value(
-            (oauth, credential),
-            ("refreshToken", "refresh_token", "accessToken", "access_token"),
+            (oauth, credential), ("refreshToken", "refresh_token", "accessToken", "access_token")
         )
     )
     digest = hashlib.sha256(credential_identifier.encode("utf-8")).hexdigest()
@@ -85,7 +83,7 @@ def claude_state_key(home: Path) -> str:
 
 def parse_claude_usage(payload: JsonObject) -> Usage:
     windows = []
-    for key in ("five_hour", "seven_day"):
+    for key in WINDOWS:
         window = object_value(payload.get(key))
         utilization = number(window.get("utilization"))
         if utilization is not None:
@@ -141,8 +139,27 @@ def _monthly_usage(extra_usage: JsonObject) -> Optional[MonthlyUsage]:
     )
 
 
+def parse_statusline(payload: JsonObject, now: float) -> Optional[Usage]:
+    """Extract only numeric usage fields. Never forward session or workspace data."""
+    limits = object_value(object_value(payload).get("rate_limits"))
+
+    windows = []
+    for key in WINDOWS:
+        window = object_value(limits.get(key))
+        percentage = number(window.get("used_percentage"))
+        if percentage is not None:
+            windows.append(UsageWindow(key, percentage, number(window.get("resets_at"))))
+    if not windows:
+        return None
+    return Usage(max(w.percentage for w in windows), windows=tuple(windows)).active_at(now)
+
+
 def collect_claude(home: Path, http_get: HttpGet = fetch_json) -> Usage:
-    oauth = _claude_oauth(load_claude_credential(home))
+    return fetch_claude_usage(load_claude_credential(home), http_get)
+
+
+def fetch_claude_usage(credential: JsonObject, http_get: HttpGet = fetch_json) -> Usage:
+    oauth = _claude_oauth(credential)
     access_token = _credential_value((oauth,), ("accessToken", "access_token"))
     payload = http_get(
         "https://api.anthropic.com/api/oauth/usage",

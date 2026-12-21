@@ -118,6 +118,53 @@ class HomebrewInstallationTests(unittest.TestCase):
             collector_agent = plistlib.loads(collector_path.read_bytes())
             self.assertEqual(collector_agent["EnvironmentVariables"]["RUNCAT_REMOTE_OTLP_ENDPOINT"], "https://example.invalid")
 
+    @unittest.skipUnless(sys.platform == "darwin", "requires macOS")
+    def test_custom_paths_survive_reinstall_and_purge_reports_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            state = home / "Custom State"
+            stub = home / "launchctl"
+            stub.write_text("#!/bin/sh\nexit 0\n")
+            stub.chmod(0o755)
+            env = {"HOME": directory, "PATH": directory + ":" + os.environ["PATH"],
+                   "RUNCAT_AI_USAGE_PYTHON": sys.executable, "RUNCAT_AI_USAGE_COLLECTOR": str(stub)}
+            subprocess.run(["sh", str(INSTALLER), "--no-open"], check=True, capture_output=True,
+                           env=dict(env, RUNCAT_AI_USAGE_STATE_DIR=str(state),
+                                    RUNCAT_AI_USAGE_OUTPUT_DIR=str(home / "Custom Output")), timeout=60)
+            # A new shell has no install-time state override.
+            cli = [sys.executable, str(ROOT / "src/runcat_ai_usage.py"), "claude"]
+            work = home / ".claude-work"
+            work.mkdir()
+            subprocess.run([*cli, "set", "--source", "telemetry"], env=env, check=True, capture_output=True)
+            result = subprocess.run([*cli, "add", "work", str(work)], env=env, check=True,
+                                    text=True, capture_output=True)
+            self.assertIn(str(state), result.stdout)
+            profiles = json.loads((state / "claude-accounts.json").read_text())
+            self.assertEqual(profiles[""]["source"], "telemetry")
+            self.assertEqual(profiles["work"]["source"], "statusline")
+            subprocess.run(["sh", str(INSTALLER.with_name("uninstall.sh"))], env=env, check=True,
+                           capture_output=True, timeout=60)
+            saved = home / "Library/Application Support/RunCat AI Usage/uninstalled-monitor.plist"
+            self.assertTrue(saved.is_file())
+            subprocess.run(["sh", str(INSTALLER), "--no-open"], check=True, capture_output=True,
+                           env=env, timeout=60)
+            self.assertFalse(saved.exists())
+            agent = home / "Library/LaunchAgents/dev.runcat.ai-usage.plist"
+            paths = plistlib.loads(agent.read_bytes())["EnvironmentVariables"]
+            self.assertEqual(paths["RUNCAT_AI_USAGE_STATE_DIR"], str(state))
+            self.assertEqual(paths["RUNCAT_AI_USAGE_OUTPUT_DIR"], str(home / "Custom Output"))
+            listing = subprocess.check_output([*cli, "list"], env=env, text=True)
+            self.assertIn("(default) [telemetry]", listing)
+            self.assertIn("work [statusline]", listing)
+            (state / "history.db").touch()
+            (home / "Custom Output" / "codex.json").write_text("{}")
+            result = subprocess.run(["sh", str(INSTALLER.with_name("uninstall.sh")), "--purge"],
+                                    check=True, capture_output=True, text=True, env=env, timeout=60)
+            # A custom state directory is reported, not removed; its snapshots are.
+            self.assertIn(str(state), result.stderr)
+            self.assertTrue((state / "history.db").exists())
+            self.assertFalse((home / "Custom Output" / "codex.json").exists())
+
     def test_installer_rejects_unknown_option_before_writes(self):
         with tempfile.TemporaryDirectory() as directory:
             environment = os.environ.copy()

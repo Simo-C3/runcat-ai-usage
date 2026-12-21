@@ -13,12 +13,12 @@ from pathlib import Path
 from typing import Optional, Sequence
 from xml.parsers.expat import ExpatError
 
+from models import MAX_AGE_SECONDS
 from services import Service
 from storage import read_object
 
 
 LABEL = "dev.runcat.ai-usage"
-MAX_AGE_SECONDS = 180
 
 
 def report(ok: bool, title: str, detail: str) -> int:
@@ -182,6 +182,10 @@ def background_diagnostics(
             if fetched.tzinfo is None:
                 raise ValueError("lastUpdatedDate has no timezone")
             age = now - fetched.timestamp()
+            if service.fetcher is None and isinstance(value.get("metrics"), list):
+                detail = "last sample {:.0f}s ago".format(age) if fetched.timestamp() else "no samples yet"
+                print("INFO {} {}: {}".format(service.title, service.profile.source, detail))
+                continue
             recent = (
                 -60 <= age <= MAX_AGE_SECONDS
                 and isinstance(value.get("metrics"), list)

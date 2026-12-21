@@ -42,7 +42,8 @@ class DiagnosticsTests(unittest.TestCase):
             "ProgramArguments": [str(self.executable), "collect"],
             "StartInterval": 60,
             "RunAtLoad": True,
-            "EnvironmentVariables": {"RUNCAT_AI_USAGE_OUTPUT_DIR": str(self.output)},
+            "EnvironmentVariables": {"RUNCAT_AI_USAGE_OUTPUT_DIR": str(self.output),
+                                     "RUNCAT_AI_USAGE_STATE_DIR": str(self.home / "state")},
         }))
         self.service = Service("codex", "codex.json", "Codex", "", lambda: Usage(10), lambda: "codex")
         self.snapshot = self.output / self.service.filename
@@ -169,7 +170,8 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertIn("codex login", output.getvalue())
 
     def test_main_passes_only_explicit_or_environment_output_override(self):
-        with mock.patch("app.doctor", return_value=0) as check, mock.patch.dict(os.environ, {}, clear=True):
+        with mock.patch("app.doctor", return_value=0) as check, mock.patch.dict(
+                os.environ, {}, clear=True), mock.patch("app.Path.home", return_value=self.home):
             self.assertEqual(main(["--doctor"]), 0)
             self.assertIsNone(check.call_args.args[1])
             main(["--doctor", "--output-dir", str(self.output)])

@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Optional, Sequence, Tuple
 
-from cache import CacheResult, FETCH_ERRORS, cached_usage
+from cache import CacheResult, FETCH_ERRORS, cached_usage, read_sample
 from config import (
     DEFAULT_DISPLAY_CONFIG,
     LANGUAGES,
@@ -24,14 +24,22 @@ from otlp import export_metrics, quota_resource
 from receiver import serve
 from runcat_ai_usage import __version__
 from services import services
+from storage import default_output_directory, default_state_directory
 import agent_setup
+import claude_accounts
 
 
 def run_once(home: Path, state_directory: Path, refresh_seconds: int, endpoint=None) -> int:
     """Collect plan quotas and send them through the Collector; never write snapshots."""
     now = time.time()
     resources = []
-    for service in services(home):
+    for service in services(home, state_directory):
+        if service.fetcher is None:
+            if service.sample_path is not None:
+                result = read_sample(service.sample_path, now)
+                if result is not None:
+                    resources.append(quota_resource(service, service.state_key(), result, now))
+            continue
         try:
             state_key = service.state_key()
             result = cached_usage(
@@ -44,6 +52,8 @@ def run_once(home: Path, state_directory: Path, refresh_seconds: int, endpoint=N
         if result.error is not None:
             print("[{}] {}".format(service.title, result.error), file=sys.stderr)
         resources.append(quota_resource(service, state_key, result, now))
+    if not resources:
+        return 0
     try:
         export_metrics({"resourceMetrics": resources}, endpoint)
     except FETCH_ERRORS as error:
@@ -52,8 +62,9 @@ def run_once(home: Path, state_directory: Path, refresh_seconds: int, endpoint=N
     return 0
 
 
-def doctor(home: Path, output_directory: Optional[Path] = None) -> int:
-    catalog = services(home)
+def doctor(home: Path, output_directory: Optional[Path] = None, state_directory=None) -> int:
+    state_directory = state_directory or default_state_directory(home)
+    catalog = services(home, state_directory)
     failures = background_diagnostics(home, catalog, output_directory)
     recovery = {
         "claude-code": "Sign in with Claude Code; allow its Keychain access if prompted.",
@@ -62,26 +73,17 @@ def doctor(home: Path, output_directory: Optional[Path] = None) -> int:
     }
     print("\nProvider connections:")
     for service in catalog:
+        if service.fetcher is None:
+            print("INFO {} uses {} (no credential check)".format(service.title, service.profile.source))
+            continue
         try:
             usage = service.fetcher()
             print("OK   {:<15} {}".format(service.title, rate_value(usage)))
         except FETCH_ERRORS as error:
             failures += 1
             print("FAIL {:<15} {}".format(service.title, error))
-            print("     {}".format(recovery.get(service.key, "Check provider credentials and retry.")))
+            print("     {}".format(recovery.get(service.provider, "Check provider credentials and retry.")))
     return 1 if failures else 0
-
-
-def default_state_directory(home: Path) -> Path:
-    configured = os.environ.get("RUNCAT_AI_USAGE_STATE_DIR")
-    return Path(configured).expanduser() if configured else (
-        home / "Library" / "Application Support" / "RunCat AI Usage" / "state"
-    )
-
-
-def default_output_directory(home: Path) -> Path:
-    configured = os.environ.get("RUNCAT_AI_USAGE_OUTPUT_DIR")
-    return Path(configured).expanduser() if configured else home / "RunCatMetrics"
 
 
 def non_negative_int(value: str) -> int:
@@ -137,8 +139,7 @@ def parser(home: Path) -> argparse.ArgumentParser:
     argument_parser.add_argument(
         "--state-dir",
         type=Path,
-        default=default_state_directory(home),
-        help="cache and history directory",
+        help="profile, cache and history directory (defaults to the installed monitor setting)",
     )
     argument_parser.add_argument(
         "--refresh-seconds",
@@ -162,6 +163,7 @@ def parser(home: Path) -> argparse.ArgumentParser:
     )
     commands = argument_parser.add_subparsers(dest="command")
     agent_setup.add_parser(commands)
+    claude_accounts.add_parser(commands)
     commands.add_parser("collect", help="send plan quotas to the OTel Collector (default)")
     receive_parser = commands.add_parser("serve", help="receive Collector OTLP/JSON and write RunCat snapshots")
     receive_parser.add_argument("--port", type=int, default=4319)
@@ -243,17 +245,28 @@ def configure(arguments: argparse.Namespace, state_directory: Path) -> int:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     home = Path.home()
     arguments = parser(home).parse_args(argv)
-    state_directory = arguments.state_dir.expanduser()
     if arguments.command == "agents":
         return agent_setup.execute(arguments, home)
+    try:
+        state_directory = arguments.state_dir.expanduser() if arguments.state_dir else default_state_directory(home)
+        output_directory = arguments.output_dir
+        if output_directory is not None:
+            output_directory = output_directory.expanduser()
+        elif arguments.command == "serve" or (arguments.doctor and os.environ.get("RUNCAT_AI_USAGE_OUTPUT_DIR")):
+            output_directory = default_output_directory(home)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    if arguments.command == "claude":
+        try:
+            return claude_accounts.configure(arguments, home, state_directory)
+        except (ValueError, OSError) as error:
+            print(error, file=sys.stderr)
+            return 1
     if arguments.command == "config":
         return configure(arguments, state_directory)
     if arguments.doctor:
-        output_directory = arguments.output_dir
-        if output_directory is None and os.environ.get("RUNCAT_AI_USAGE_OUTPUT_DIR"):
-            output_directory = default_output_directory(home)
-        return doctor(home, output_directory.expanduser() if output_directory else None)
+        return doctor(home, output_directory, state_directory)
     if arguments.command == "serve":
-        return serve(home, (arguments.output_dir or default_output_directory(home)).expanduser(),
-                     state_directory, arguments.port)
+        return serve(home, output_directory, state_directory, arguments.port)
     return run_once(home, state_directory, arguments.refresh_seconds, arguments.otlp_endpoint)

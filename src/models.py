@@ -1,5 +1,12 @@
-from dataclasses import asdict, dataclass
+import math
+from dataclasses import asdict, dataclass, replace
 from typing import Any, Dict, List, Optional, Tuple
+
+
+# A quota sample older than this is shown as stale.
+MAX_AGE_SECONDS = 180
+
+WINDOWS = ("five_hour", "seven_day")
 
 
 @dataclass(frozen=True)
@@ -8,6 +15,7 @@ class UsageWindow:
 
     key: str
     percentage: float
+    resets_at: Optional[float] = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "key", str(self.key))
@@ -53,6 +61,15 @@ class Usage:
     def __post_init__(self) -> None:
         object.__setattr__(self, "percentage", max(0.0, min(float(self.percentage), 100.0)))
 
+    def active_at(self, now: float) -> Optional["Usage"]:
+        """Drop expired status line windows without refreshing the observation time."""
+        windows = tuple(w for w in self.windows if w.resets_at is None or w.resets_at > now)
+        if windows == self.windows:
+            return self
+        if not windows:
+            return None
+        return replace(self, windows=windows, percentage=max(w.percentage for w in windows))
+
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
@@ -81,8 +98,9 @@ class HistoryData:
 
 def number(value: Any) -> Optional[float]:
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        result = float(value)
+        return result if math.isfinite(result) and not isinstance(value, bool) else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -101,7 +119,7 @@ def _usage_windows(value: Any) -> Tuple[UsageWindow, ...]:
         percentage = number(item.get("percentage"))
         if not isinstance(key, str) or not key or percentage is None:
             continue
-        windows.append(UsageWindow(key=key, percentage=percentage))
+        windows.append(UsageWindow(key, percentage, number(item.get("resets_at"))))
     return tuple(windows)
 
 

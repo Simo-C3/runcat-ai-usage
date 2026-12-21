@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from models import Usage, number
+from models import MAX_AGE_SECONDS, Usage, number
 from storage import atomic_write_json, read_object
 
 
@@ -24,6 +24,18 @@ class CacheResult:
     usage: Optional[Usage]
     fetched_at: Optional[float]
     error: Optional[Exception]
+
+
+def read_sample(path: Path, now: float) -> Optional[CacheResult]:
+    """Publish a recent push sample with its original timestamp, even on retries."""
+    data = read_object(path) or {}
+    stamp = number(data.get("fetched_at"))
+    if stamp is None or stamp <= 0 or not -60 <= now - stamp <= MAX_AGE_SECONDS:
+        return None
+    usage = _cached_value(data)
+    if usage is not None:
+        usage = usage.active_at(now)
+    return CacheResult(usage, stamp, None) if usage is not None else None
 
 
 def cached_usage(
@@ -64,5 +76,5 @@ def _cached_value(cache: dict) -> Optional[Usage]:
         return None
     try:
         return Usage.from_dict(value)
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None

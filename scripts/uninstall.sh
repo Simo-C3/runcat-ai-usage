@@ -10,19 +10,32 @@ DOMAIN="gui/$(id -u)"
 
 for JOB in "$LABEL" "$LABEL.collector" "$LABEL.receiver"; do
     launchctl bootout "$DOMAIN/$JOB" >/dev/null 2>&1 || true
-    rm -f "$HOME/Library/LaunchAgents/$JOB.plist"
 done
 rm -f "$SUPPORT_ROOT/bin/otelcol-contrib"
 rm -rf "$APP"
 
+# Retain the monitor's paths outside LaunchAgents for --purge, now or later.
+# Never retain the collector plist, which may contain remote credentials.
+SAVED_AGENT="$SUPPORT_ROOT/uninstalled-monitor.plist"
+if [ -f "$LAUNCH_AGENT" ] && [ ! -L "$LAUNCH_AGENT" ]; then
+    mkdir -p "$SUPPORT_ROOT"
+    mv -f "$LAUNCH_AGENT" "$SAVED_AGENT"
+fi
+# Remove the launchd jobs before anything that can fail.
+for JOB in "$LABEL" "$LABEL.collector" "$LABEL.receiver"; do
+    rm -f "$HOME/Library/LaunchAgents/$JOB.plist"
+done
+STATUS=0
 if [ "${1:-}" = "--purge" ]; then
-    rm -rf "$SUPPORT_ROOT/state" "$SUPPORT_ROOT/otel"
+    if "${RUNCAT_AI_USAGE_PYTHON:-/usr/bin/python3}" -I "$(dirname "$0")/state.py" purge "$HOME"; then
+        rm -f "$SAVED_AGENT"
+    else
+        # Keep the saved paths so --purge can be retried.
+        echo "Could not remove history and JSON snapshots. Run --purge again after fixing the error." >&2
+        STATUS=1
+    fi
+    rm -rf "$SUPPORT_ROOT/otel"
     rm -rf "$HOME/Library/Logs/RunCat AI Usage"
-    OUTPUT_DIR="${RUNCAT_AI_USAGE_OUTPUT_DIR:-$HOME/RunCatMetrics}"
-    rm -f \
-        "$OUTPUT_DIR/claude-code.json" \
-        "$OUTPUT_DIR/codex.json" \
-        "$OUTPUT_DIR/github-copilot.json"
 fi
 
 echo "Uninstalled $APP_NAME."
@@ -32,3 +45,4 @@ echo "remove the runcat-copilot launcher if no longer needed, and restart the ag
 if [ "${1:-}" != "--purge" ]; then
     echo "Usage history and JSON snapshots were kept. Use --purge to remove them."
 fi
+exit "$STATUS"
