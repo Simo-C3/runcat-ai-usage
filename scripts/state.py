@@ -133,18 +133,28 @@ def purge_snapshots(output, recorded):
 
 def purge(support, agent):
     try:
-        with agent.open("rb") as source:
-            installed = plistlib.load(source).get("EnvironmentVariables", {})
+        installed = {}
+        if stat.S_ISREG(agent.lstat().st_mode):
+            with agent.open("rb") as source:
+                installed = plistlib.load(source).get("EnvironmentVariables", {})
     except (OSError, ValueError, AttributeError, ExpatError):
         installed = {}
 
-    def directory(key, default):
-        return Path(os.environ.get(key) or installed.get(key) or default).expanduser()
+    def directory(key):
+        value = os.environ.get(key) or (installed.get(key) if isinstance(installed, dict) else None)
+        return Path(value) if isinstance(value, str) and "\0" not in value and Path(value).is_absolute() else None
 
-    output = directory("RUNCAT_AI_USAGE_OUTPUT_DIR", Path.home() / "RunCatMetrics")
-    state = directory("RUNCAT_AI_USAGE_STATE_DIR", support / "state")
+    # Missing installation metadata is not evidence of a default installation.
+    state = directory("RUNCAT_AI_USAGE_STATE_DIR")
+    if state is None:
+        print("Skipped state and snapshots: no verified state path.", file=sys.stderr)
+        return
+    output = directory("RUNCAT_AI_USAGE_OUTPUT_DIR")
     recorded = {} if state.is_symlink() else read_record(state / "profile-snapshots.json")
-    purge_snapshots(output, recorded)
+    if output is not None:
+        purge_snapshots(output, recorded)
+    elif recorded:
+        print("Skipped snapshots: no verified output path.", file=sys.stderr)
     if state == support / "state" and not state.is_symlink():
         if state.is_dir():
             shutil.rmtree(state)

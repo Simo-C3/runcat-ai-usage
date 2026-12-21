@@ -1,7 +1,9 @@
 """Loopback OTLP/HTTP JSON sink for the Collector's otlp_http exporter."""
 
+import errno
 import hashlib
 import json
+import os
 import sys
 import time
 from dataclasses import replace
@@ -12,7 +14,7 @@ from config import MAX_TREND_PERIOD_SECONDS, load_display_config, trend_period_s
 from history import HistoryStore
 from output import iso_timestamp, snapshot
 from services import services
-from storage import atomic_write_json, read_object
+from storage import atomic_write_json, read_object, write_snapshot
 from telemetry_store import TelemetryStore
 
 
@@ -20,6 +22,21 @@ MAX_REQUEST_BYTES = 8 * 1024 * 1024
 
 
 def render(home, output_directory, state_directory, now=None):
+    try:
+        output_directory.mkdir(parents=True, exist_ok=True)
+        directory = os.open(output_directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as error:
+        if error.errno not in (errno.ELOOP, errno.ENOTDIR, errno.EEXIST) or not output_directory.is_symlink():
+            raise
+        print(f"Skipping linked output directory: {output_directory}", file=sys.stderr)
+        return
+    try:
+        _render(home, directory, state_directory, now)
+    finally:
+        os.close(directory)
+
+
+def _render(home, directory, state_directory, now):
     now = time.time() if now is None else now
     config = load_display_config(state_directory)
     manifest = state_directory / "profile-snapshots.json"
@@ -73,14 +90,13 @@ def render(home, output_directory, state_directory, now=None):
                 value["lastUpdatedDate"] = iso_timestamp(last)
             elif fetched_at is None:
                 value["lastUpdatedDate"] = iso_timestamp(0)
-            path = output_directory / service.filename
             previous = recorded.get(service.filename) or ""
             try:
                 # Standard snapshots retain their existing overwrite behavior.
                 expected = previous if service.profile.identifier else None
-                data = atomic_write_json(path, value, expected_digest=expected)
+                data = write_snapshot(directory, service.filename, value, expected)
             except FileExistsError as error:
-                print("Skipping {}: {}".format(path, error), file=sys.stderr)
+                print("Skipping {}: {}".format(service.filename, error), file=sys.stderr)
                 continue
             digest = hashlib.sha256(data).hexdigest()
             if previous != digest:
@@ -127,7 +143,7 @@ def make_server(home: Path, output_directory: Path, state_directory: Path, port=
                     return
                 payload = json.loads(self.rfile.read(size))
                 with TelemetryStore(state_directory) as store:
-                    store.ingest(payload, time.time())
+                    rejected = store.ingest(payload, time.time())
             except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
                 self.reply(400, {"message": "Invalid OTLP metrics payload"})
                 return
@@ -141,7 +157,10 @@ def make_server(home: Path, output_directory: Path, state_directory: Path, port=
                 print("Snapshot update failed: {}".format(type(error).__name__), file=sys.stderr)
                 self.reply(503, {})
                 return
-            self.reply(200, {})
+            self.reply(200, {"partialSuccess": {
+                "rejectedDataPoints": str(rejected),
+                "errorMessage": "Invalid Claude config identifier",
+            }} if rejected else {})
 
         def setup(self):
             super().setup()

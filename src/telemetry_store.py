@@ -20,20 +20,20 @@ PLAN_METRICS = {"fetch.success", "fetched_at", "resets_at", "utilization", "rema
 
 def claude_key(resource):
     identifier = resource.get(claude_accounts.ATTRIBUTE)
-    if identifier is None:
+    if claude_accounts.ATTRIBUTE not in resource:
         return "claude-code"
     if not isinstance(identifier, str) or not claude_accounts.CONFIG_ID.fullmatch(identifier):
-        raise ValueError("Invalid Claude config identifier")
+        return None
     return "claude-code-" + identifier
 
 
-def native_metric(name, resource, point_attributes):
+def native_metric(name, resource, point_attributes, claude_provider):
     """Map only documented measurements, avoiding cached/reasoning token overlap."""
     service = str(resource.get("service.name", ""))
     if name == "claude_code.token.usage":
-        return claude_key(resource), "tokens"
+        return claude_provider, "tokens"
     if name == "claude_code.cost.usage":
-        return claude_key(resource), "cost"
+        return claude_provider, "cost"
     if name in ("turn.token_usage", "codex.turn.token_usage") and "codex" in service.lower():
         if point_attributes.get("token_type") in ("input", "output"):
             return "codex", "tokens"
@@ -75,8 +75,10 @@ class TelemetryStore:
     def ingest(self, payload, now):
         if not isinstance(payload, dict) or not isinstance(payload.get("resourceMetrics", []), list):
             raise ValueError("expected an OTLP metrics object")
+        rejected = accepted = 0
         for resource_metric in payload.get("resourceMetrics", []):
             resource = attribute_values(resource_metric.get("resource", {}).get("attributes", []))
+            claude_provider = claude_key(resource)
             for scope in resource_metric.get("scopeMetrics", []):
                 for metric in scope.get("metrics", []):
                     name = metric.get("name", "")
@@ -102,7 +104,10 @@ class TelemetryStore:
                             if provider not in PROVIDERS or not isinstance(profile, str) or not profile:
                                 continue
                             if provider == "claude-code":
-                                provider = claude_key(resource)
+                                if claude_provider is None:
+                                    rejected += 1
+                                    continue
+                                provider = claude_provider
                             if resource.get("runcat.source") == "statusline":
                                 provider += "-statusline"
                             value = finite(point.get("asDouble", point.get("asInt")))
@@ -119,9 +124,13 @@ class TelemetryStore:
                                 WHERE excluded.stamp >= quota.stamp
                             """, (provider, profile, short_name, window,
                                   stamp, value, json.dumps(attrs)))
+                            accepted += 1
                         else:
-                            mapped = native_metric(name, resource, attrs)
+                            mapped = native_metric(name, resource, attrs, claude_provider)
                             if mapped and kind in ("sum", "histogram", "exponentialHistogram"):
+                                if mapped[0] is None:
+                                    rejected += 1
+                                    continue
                                 value = finite(point.get("sum") if kind != "sum" else point.get("asDouble", point.get("asInt")))
                                 identity = json.dumps([resource, scope.get("scope", {}), name, kind,
                                                        data.get("aggregationTemporality"), attrs,
@@ -129,11 +138,16 @@ class TelemetryStore:
                                                        if int(data.get("aggregationTemporality", 0)) == 2 else None], sort_keys=True)
                                 stream = hashlib.sha256(identity.encode()).hexdigest()
                                 self.record_increment(stream, mapped, point, data, stamp, value)
+                                accepted += 1
+        if rejected and not accepted:
+            raise ValueError("Invalid Claude config identifier")
         self.db.execute("INSERT OR REPLACE INTO health VALUES ('received_at', ?)", (now,))
         before = int((now - MAX_TREND_PERIOD_SECONDS - 86400) * 1e9)
         self.db.execute("DELETE FROM increments WHERE stamp < ?", (before,))
         self.db.execute("DELETE FROM streams WHERE end < ?", (before,))
         self.db.execute("DELETE FROM quota WHERE stamp < ?", (before,))
+
+        return rejected
 
     def record_increment(self, stream, mapped, point, data, stamp, value):
         if value < 0:

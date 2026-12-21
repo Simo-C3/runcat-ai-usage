@@ -39,6 +39,7 @@ class UninstallTests(unittest.TestCase):
             agent = home / "Library/LaunchAgents/dev.runcat.ai-usage.plist"
             agent.parent.mkdir(parents=True, exist_ok=True)
             agent.write_bytes(plistlib.dumps({"EnvironmentVariables": {
+                "RUNCAT_AI_USAGE_STATE_DIR": str(state),
                 "RUNCAT_AI_USAGE_OUTPUT_DIR": str(output)}}))
             (output / "codex.json").write_text("edited")
             for options in ([], ["--purge"]):
@@ -158,6 +159,7 @@ class CustomStateTests(unittest.TestCase):
     def test_purge_skips_linked_output_even_with_matching_digests(self):
         self.prepare()
         output = self.home / "RunCatMetrics"
+        self.env["RUNCAT_AI_USAGE_OUTPUT_DIR"] = str(output)
         target = self.home / "elsewhere"
         REGISTRY.save(self.state, {"work": Profile("0123abcd", source="telemetry")})
         render(self.home, output, self.state)
@@ -183,3 +185,17 @@ class CustomStateTests(unittest.TestCase):
         self.assertTrue(default.exists())
         self.assertFalse((self.support / "uninstalled-monitor.plist").exists())
         self.assertFalse(self.state.exists())
+
+        self.uninstall("--purge")
+        self.assertTrue(default.exists())
+
+    def test_invalid_saved_paths_never_select_default_state(self):
+        self.env.pop("RUNCAT_AI_USAGE_STATE_DIR")
+        history = self.support / "state/history.db"
+        history.parent.mkdir()
+        history.write_text("previous installation")
+        for data in (b"invalid", plistlib.dumps({"EnvironmentVariables": {}}),
+                     plistlib.dumps({"EnvironmentVariables": {"RUNCAT_AI_USAGE_STATE_DIR": 42}})):
+            (self.support / "uninstalled-monitor.plist").write_bytes(data)
+            self.assertIn("Skipped state", self.uninstall("--purge").stderr)
+            self.assertEqual(history.read_text(), "previous installation")

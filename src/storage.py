@@ -1,6 +1,8 @@
 import hashlib
 import json
 import os
+import secrets
+import stat
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -15,25 +17,18 @@ def read_object(path: Path) -> Optional[Dict[str, Any]]:
         return None
 
 
-def atomic_write_json(path: Path, value: Dict[str, Any], *, expected_digest: Optional[str] = None) -> bytes:
-    """Return the bytes written. A digest guards updates, an empty digest permits creation only."""
-    data = (json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+def json_bytes(value):
+    return (json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def atomic_write_json(path: Path, value: Dict[str, Any]) -> bytes:
+    data = json_bytes(value)
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_path = tempfile.mkstemp(prefix=".runcat-", dir=str(path.parent))
     try:
         with os.fdopen(descriptor, "wb") as output:
             output.write(data)
-        if expected_digest is None:
-            os.replace(temporary_path, path)
-        elif not path.exists():
-            # Publish the complete first snapshot only if the name is still free.
-            os.link(temporary_path, path)
-            os.unlink(temporary_path)
-        elif (expected_digest and not path.is_symlink() and path.is_file()
-              and hashlib.sha256(path.read_bytes()).hexdigest() == expected_digest):
-            os.replace(temporary_path, path)
-        else:
-            raise FileExistsError("unmanaged or edited snapshot")
+        os.replace(temporary_path, path)
         return data
     except Exception:
         try:
@@ -41,3 +36,34 @@ def atomic_write_json(path: Path, value: Dict[str, Any], *, expected_digest: Opt
         except OSError:
             pass
         raise
+
+
+def write_snapshot(directory, name, value, expected_digest):
+    """Keep checks, temporary file and publication in the same opened directory."""
+    try:
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        info = None
+    if info is not None:
+        if not stat.S_ISREG(info.st_mode):
+            raise FileExistsError("not a regular snapshot")
+        if expected_digest is not None:
+            with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory), "rb") as source:
+                if not expected_digest or hashlib.sha256(source.read()).hexdigest() != expected_digest:
+                    raise FileExistsError("unmanaged or edited snapshot")
+
+    data = json_bytes(value)
+    temporary = ".runcat-" + secrets.token_hex(12)
+    fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(data)
+        if info is None:
+            os.link(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
+        else:
+            os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
+            temporary = None
+    finally:
+        if temporary is not None:
+            os.unlink(temporary, dir_fd=directory)
+    return data

@@ -53,6 +53,10 @@ RUNCAT_AI_USAGE_COLLECTOR=/absolute/path/to/otelcol-contrib ./scripts/install.sh
 初回の残量反映まで1〜2分待ってください。Collector停止中も既存のJSONは残ります。
 再インストール時に既存 `otel/collector.yaml` は上書きしません。
 
+受信したClaudeの識別子（`runcat.claude_config`）の形式が不正な場合は、その識別子の利用枠と実績を除外します。
+正常なデータも含む場合は正常分を保存し、[OTLPの部分成功](https://opentelemetry.io/docs/specs/otlp/#partial-success-1)で拒否件数を返します。
+識別子がない場合は従来どおり既定アカウントに集計します。
+
 ## 各エージェントの公式OTel設定
 
 インストーラーはCollector・RunCat変換・残量の定期取得を自動設定します。

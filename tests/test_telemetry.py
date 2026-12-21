@@ -258,6 +258,21 @@ class TelemetryTests(unittest.TestCase):
         with TelemetryStore(self.state) as store:
             self.assertEqual(store.totals("claude-code", self.now), {})
 
+    def test_invalid_claude_identifier_is_not_counted_as_default(self):
+        bad = native_payload("claude_code.token.usage", 7, self.now)
+        bad["resourceMetrics"][0]["resource"]["attributes"] += attributes({"runcat.claude_config": "work"})
+        with self.assertRaisesRegex(ValueError, "identifier"):
+            self.ingest(bad)
+        valid = native_payload("claude_code.token.usage", 14, self.now)
+        invalid_quota = self.quota(Usage(92))["resourceMetrics"][0]
+        invalid_quota["resource"]["attributes"] += attributes({"runcat.claude_config": "work"})
+        valid["resourceMetrics"].append(invalid_quota)
+        with TelemetryStore(self.state) as store:
+            self.assertGreater(store.ingest(valid, self.now), 0)
+        with TelemetryStore(self.state) as store:
+            self.assertEqual(store.totals("claude-code", self.now)["tokens"]["hour"], 14)
+            self.assertIsNone(store.quota("claude-code")[1])
+
     def test_producer_only_exports_otlp_and_failure_is_nonzero(self):
         catalog = services(self.root)
         catalog[0] = type(catalog[0])("claude-code", "claude-code.json", "Claude Code", "star", lambda: Usage(5), lambda: "claude-code")
@@ -278,6 +293,16 @@ class TelemetryTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {}, clear=True):
                 export_metrics(self.quota(Usage(42)), endpoint)
             self.assertEqual(json.loads((self.output / "claude-code.json").read_text())["metricsBarValue"], "42%")
+            mixed = native_payload("claude_code.token.usage", 7, self.now)
+            mixed["resourceMetrics"][0]["resource"]["attributes"] += attributes({"runcat.claude_config": "work"})
+            mixed["resourceMetrics"] += native_payload("claude_code.token.usage", 14, self.now)["resourceMetrics"]
+            request = urllib.request.Request(endpoint, data=json.dumps(mixed).encode(),
+                                             headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(request) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(json.load(response)["partialSuccess"]["rejectedDataPoints"], "1")
+            with TelemetryStore(self.state) as store:
+                self.assertEqual(store.totals("claude-code", self.now)["tokens"]["hour"], 14)
             request = urllib.request.Request(endpoint, data=b"protobuf", headers={"Content-Type": "application/x-protobuf"})
             with self.assertRaises(urllib.error.HTTPError) as error:
                 urllib.request.urlopen(request)

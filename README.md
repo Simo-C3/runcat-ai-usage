@@ -339,6 +339,8 @@ runcat-ai-usage-uninstall --purge
 Remove the three Custom Metrics sources from RunCat Neo separately.
 
 A normal uninstall retains the monitor configuration for a later `--purge`.
+If the state path is missing, cleanup skips history and snapshots.
+Snapshot updates also skip symbolic links to output directories or files.
 Only snapshots matching the last recorded hash are removed, including those
 from removed profiles. Linked output directories and files are skipped.
 For a custom state directory, automatic cleanup requires an absolute path and

@@ -185,6 +185,30 @@ class ProfileTests(unittest.TestCase):
             render(self.home, self.output, self.state)
         self.assertTrue(target.is_symlink())
 
+    def test_refresh_skips_linked_directory_and_standard_file(self):
+        self.cli("add", "work", self.work)
+        render(self.home, self.output, self.state)
+        target = self.home / "elsewhere"
+        target.mkdir()
+        other = target / "codex.json"
+        other.write_text("personal")
+        original = self.home / "original"
+        self.output.rename(original)
+        self.output.symlink_to(target)
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            render(self.home, self.output, self.state)
+        self.assertIn("Skipping", errors.getvalue())
+        self.assertEqual(list(target.iterdir()), [other])
+        self.assertEqual(other.read_text(), "personal")
+        self.output.unlink()
+        self.output.mkdir()
+        link = self.output / "codex.json"
+        link.symlink_to(other)
+        with contextlib.redirect_stderr(io.StringIO()):
+            render(self.home, self.output, self.state)
+        self.assertTrue(link.is_symlink())
+        self.assertTrue((self.output / "claude-code-work.json").is_file())
+
     def test_gateway_spend_expires_even_without_new_status_input(self):
         self.cli("add", "work", self.work, "--source", "statusline")
         service = services(self.home, self.state)[1]
