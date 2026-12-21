@@ -9,7 +9,7 @@ from pathlib import Path
 import claude_accounts
 from config import MAX_TREND_PERIOD_SECONDS
 from history import local_midnight
-from models import WINDOWS, MonthlyUsage, Usage, UsageWindow
+from models import WINDOW_KEY, MonthlyUsage, Usage, UsageWindow, window_keys
 from otlp import SCOPE, attribute_values, finite
 
 
@@ -98,7 +98,7 @@ class TelemetryStore:
                             window = attrs.get("window", "primary")
                             if short_name not in PLAN_METRICS or not isinstance(window, str):
                                 continue
-                            if window not in ("primary", "monthly", *WINDOWS):
+                            if window not in ("primary", "monthly") and not WINDOW_KEY.fullmatch(window):
                                 continue
                             provider, profile = resource.get("ai.provider"), resource.get("runcat.profile")
                             if provider not in PROVIDERS or not isinstance(profile, str) or not profile:
@@ -180,34 +180,38 @@ class TelemetryStore:
         # A resolved new account never inherits the previous account's quota.
         if profile == provider and not success:
             previous = self.db.execute("""SELECT profile FROM quota
-                WHERE provider=? AND name='utilization' AND window='primary'
+                WHERE provider=? AND name IN ('utilization', 'used') AND window='primary'
                 ORDER BY stamp DESC LIMIT 1""", (provider,)).fetchone()
             if previous:
                 profile = previous[0]
         rows = self.db.execute("SELECT name, window, stamp, value, attributes FROM quota WHERE provider=? AND profile=?",
                                (provider, profile)).fetchall()
         points = {(name, window): (stamp, value, json.loads(attrs)) for name, window, stamp, value, attrs in rows}
-        primary = points.get(("utilization", "primary"))
-        if primary is None:
+        # A new amount-only sample supersedes an older percentage (and vice versa).
+        primary = [points[(name, "primary")] for name in ("utilization", "used")
+                   if (name, "primary") in points]
+        if not primary:
             return profile, None, None, False
-        stamp, percentage, metadata = primary
+        stamp, _, metadata = max(primary, key=lambda item: item[0])
 
         def get(name, window="primary"):
             item = points.get((name, window))
             return item[1] if item and item[0] == stamp else None
 
+        percentage = get("utilization")
+        keys = window_keys(window for name, window in points if name == "utilization")
         windows = tuple(UsageWindow(window, get("utilization", window), get("resets_at", window))
-                        for window in WINDOWS if get("utilization", window) is not None)
+                        for window in keys if get("utilization", window) is not None)
         monthly = None
         if get("enabled", "monthly") is not None:
-            item = points.get(("utilization", "monthly")) or points.get(("used", "monthly"))
+            item = points.get(("utilization" if get("utilization", "monthly") is not None else "used", "monthly"))
             extra = item[2] if item and item[0] == stamp else {}
             monthly = MonthlyUsage(bool(get("enabled", "monthly")), get("utilization", "monthly"),
                 get("used", "monthly"), get("limit", "monthly"), extra.get("currency", ""),
                 int(extra.get("decimal_places", 0)))
         usage = Usage(percentage, get("used"), get("limit"), metadata.get("amount_kind"),
                       metadata.get("unit", ""), metadata.get("currency", ""),
-                      int(metadata.get("decimal_places", 0)), windows, monthly)
+                      int(metadata.get("decimal_places", 0)), windows, monthly, get("resets_at"))
         observed_at = stamp / 1e9
         if provider.endswith("-statusline"):
             fetched = get("fetched_at")
