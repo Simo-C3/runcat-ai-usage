@@ -135,14 +135,16 @@ from `set` to change the default profile.
 
 | Source | What the monitor uses |
 | --- | --- |
-| `oauth` (existing default) | macOS Keychain and an unofficial usage endpoint. Shows the 5-hour and 7-day windows and monthly Extra Usage |
-| `statusline` | 5-hour and 7-day rate limits supplied by Claude Code through the command below |
+| `oauth` (existing default) | macOS Keychain and an unofficial usage endpoint. Shows available rolling and model-specific windows and monthly spending |
+| `statusline` | Rate limits or gateway spending supplied by Claude Code through the command below |
 | `telemetry` | Tokens and estimated cost emitted by Claude Code, including API or cloud setups that send these metrics |
 
 The last two sources skip Claude credential lookup for that profile. OAuth
 uses an unofficial endpoint. Review [Anthropic’s credential use rules](https://code.claude.com/docs/en/legal-and-compliance).
 To switch the default login, run `runcat-ai-usage claude set --source statusline` or `runcat-ai-usage claude set --source telemetry`.
-These profiles do not retrieve organization-wide bills.
+A spend
+amount can be shown without a percentage when the limit is unknown. These
+profiles do not retrieve organization-wide bills.
 
 ### Status line
 
@@ -162,7 +164,7 @@ To keep an existing status line, have its script pass a copy of its input JSON
 to `runcat-ai-usage claude statusline work --quiet`. Omit `work` for the default
 login. Launch Claude Code with the registered absolute `CLAUDE_CONFIG_DIR`.
 Mismatched profiles are rejected. Claude Code supplies [rate_limits](https://code.claude.com/docs/en/statusline)
-for Pro, Max and Ultra. For accounts
+for Pro, Max, Ultra or a Claude apps gateway with a spend limit. For accounts
 without those fields, including Team or Enterprise, use telemetry for activity.
 Windows are dropped on the first refresh after their reset time.
 Idle sessions stop updating; the last values stay shown, without a stale mark, until their windows reset.

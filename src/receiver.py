@@ -28,9 +28,14 @@ def render(home, output_directory, state_directory, now=None):
             profile, usage, fetched_at, success = store.quota(service.quota_key)
             if usage is not None:
                 usage = usage.active_at(now)
-            history.record(profile, usage, fetched_at)
+            counter = usage
+            if usage is not None and usage.monthly and usage.monthly.used_amount is not None:
+                # A rolling percentage and a monetary counter can coexist.
+                counter = replace(usage, used_amount=usage.monthly.used_amount, amount_kind="currency",
+                                  currency=usage.monthly.currency, decimal_places=usage.monthly.decimal_places)
+            history.record(profile, counter, fetched_at)
             summary = (history.summary(profile, now, trend_period_seconds(config.trend_period))
-                       if usage is not None and usage.used_amount is not None else None)
+                       if counter is not None and counter.used_amount is not None else None)
             value = snapshot(service.title, service.symbol, usage, fetched_at, summary, config)
             ja = config.language == "ja"
             value["metrics"] = []
@@ -39,10 +44,11 @@ def render(home, output_directory, state_directory, now=None):
                 if native_only and kind not in ("tokens", "cost"):
                     continue
                 if kind in ("rate", "change", "trend"):
-                    value["metrics"].extend(snapshot(service.title, service.symbol, usage,
+                    row_usage = usage if kind == "rate" else counter
+                    value["metrics"].extend(snapshot(service.title, service.symbol, row_usage,
                         fetched_at, summary, replace(config, rows=(kind,)))["metrics"])
                     continue
-                if kind == "remaining" and usage is not None:
+                if kind == "remaining" and usage is not None and usage.percentage is not None:
                     value["metrics"].append({"title": "残量" if ja else "Remaining",
                         "formattedValue": "{:g}%".format(max(0, 100 - usage.percentage))})
                     continue
