@@ -14,7 +14,7 @@ from config import MAX_TREND_PERIOD_SECONDS, load_display_config, trend_period_s
 from history import HistoryStore
 from output import iso_timestamp, snapshot
 from services import services
-from storage import SnapshotSkipped, atomic_write_json, open_directory, read_object, write_snapshot
+from storage import SnapshotSkipped, atomic_write_json, open_directory, read_object, snapshot_manifest, write_snapshot
 from telemetry_store import TelemetryStore
 
 
@@ -30,16 +30,16 @@ def render(home, output_directory, state_directory, now=None):
         print(f"Skipping linked or invalid output directory: {output_directory}", file=sys.stderr)
         return
     try:
-        _render(home, directory, state_directory, now)
+        _render(home, directory, state_directory, now, snapshot_manifest(state_directory, output_directory))
     finally:
         os.close(directory)
 
 
-def _render(home, directory, state_directory, now):
+def _render(home, directory, state_directory, now, manifest):
     now = time.time() if now is None else now
     config = load_display_config(state_directory)
-    manifest = state_directory / "profile-snapshots.json"
     recorded = read_object(manifest) or {}
+    legacy = read_object(state_directory / "profile-snapshots.json") or {}
     with TelemetryStore(state_directory) as store, HistoryStore(state_directory / "history.db") as history:
         for service in services(home, state_directory):
             native_only = service.profile.source == "telemetry"
@@ -89,7 +89,7 @@ def _render(home, directory, state_directory, now):
                 value["lastUpdatedDate"] = iso_timestamp(last)
             elif fetched_at is None:
                 value["lastUpdatedDate"] = iso_timestamp(0)
-            previous = recorded.get(service.filename) or ""
+            previous = recorded.get(service.filename, legacy.get(service.filename)) or ""
             try:
                 # Standard snapshots retain their existing overwrite behavior.
                 expected = previous if service.profile.identifier else None
@@ -98,7 +98,7 @@ def _render(home, directory, state_directory, now):
                 print("Skipping {}: {}".format(service.filename, error), file=sys.stderr)
                 continue
             digest = hashlib.sha256(data).hexdigest()
-            if previous != digest:
+            if recorded.get(service.filename) != digest:
                 recorded[service.filename] = digest
                 atomic_write_json(manifest, recorded)
         history.prune(now - MAX_TREND_PERIOD_SECONDS - 86400)

@@ -1,12 +1,10 @@
 import argparse
 import json
 import os
-import plistlib
 import sys
 import time
 from pathlib import Path
 from typing import Optional, Sequence, Tuple
-from xml.parsers.expat import ExpatError
 
 from cache import CacheResult, FETCH_ERRORS, cached_usage, read_sample
 from config import (
@@ -20,13 +18,13 @@ from config import (
     save_display_config,
     trend_period_seconds,
 )
-from diagnostics import LABEL, background_diagnostics
+from diagnostics import background_diagnostics
 from output import rate_value
 from otlp import export_metrics, quota_resource
 from receiver import serve
 from runcat_ai_usage import __version__
 from services import services
-from storage import configuration_exists
+from storage import default_output_directory, default_state_directory
 import agent_setup
 import claude_accounts
 
@@ -86,28 +84,6 @@ def doctor(home: Path, output_directory: Optional[Path] = None, state_directory=
             print("FAIL {:<15} {}".format(service.title, error))
             print("     {}".format(recovery.get(service.provider, "Check provider credentials and retry.")))
     return 1 if failures else 0
-
-
-def default_state_directory(home: Path) -> Path:
-    key = "RUNCAT_AI_USAGE_STATE_DIR"
-    if os.environ.get(key):
-        return Path(os.environ[key]).expanduser()
-    agent = home / "Library/LaunchAgents" / (LABEL + ".plist")
-    if not configuration_exists(agent):
-        return home / "Library/Application Support/RunCat AI Usage/state"
-    try:
-        with agent.open("rb") as source:
-            value = plistlib.load(source)["EnvironmentVariables"][key]
-        if not isinstance(value, str) or "\0" in value or not Path(value).is_absolute():
-            raise ValueError("expected an absolute state path")
-    except (KeyError, TypeError, ValueError, ExpatError) as error:
-        raise ValueError(f"Invalid state path in {agent}. Specify --state-dir or reinstall.") from error
-    return Path(value)
-
-
-def default_output_directory(home: Path) -> Path:
-    configured = os.environ.get("RUNCAT_AI_USAGE_OUTPUT_DIR")
-    return Path(configured).expanduser() if configured else home / "RunCatMetrics"
 
 
 def non_negative_int(value: str) -> int:
@@ -273,6 +249,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return agent_setup.execute(arguments, home)
     try:
         state_directory = arguments.state_dir.expanduser() if arguments.state_dir else default_state_directory(home)
+        output_directory = arguments.output_dir
+        if output_directory is not None:
+            output_directory = output_directory.expanduser()
+        elif arguments.command == "serve" or (arguments.doctor and os.environ.get("RUNCAT_AI_USAGE_OUTPUT_DIR")):
+            output_directory = default_output_directory(home)
     except (OSError, ValueError, RuntimeError) as error:
         print(error, file=sys.stderr)
         return 1
@@ -285,11 +266,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if arguments.command == "config":
         return configure(arguments, state_directory)
     if arguments.doctor:
-        output_directory = arguments.output_dir
-        if output_directory is None and os.environ.get("RUNCAT_AI_USAGE_OUTPUT_DIR"):
-            output_directory = default_output_directory(home)
-        return doctor(home, output_directory.expanduser() if output_directory else None, state_directory)
+        return doctor(home, output_directory, state_directory)
     if arguments.command == "serve":
-        return serve(home, (arguments.output_dir or default_output_directory(home)).expanduser(),
-                     state_directory, arguments.port)
+        return serve(home, output_directory, state_directory, arguments.port)
     return run_once(home, state_directory, arguments.refresh_seconds, arguments.otlp_endpoint)

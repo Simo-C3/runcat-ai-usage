@@ -10,11 +10,9 @@ STAGING_APP="$SUPPORT_ROOT/.$APP_NAME.installing.app"
 CONTENTS="$STAGING_APP/Contents"
 EXECUTABLE="$CONTENTS/MacOS/$APP_NAME"
 RESOURCES="$CONTENTS/Resources"
-STATE_DIR="${RUNCAT_AI_USAGE_STATE_DIR:-}"
 COLLECTOR_BIN="${RUNCAT_AI_USAGE_COLLECTOR:-$SUPPORT_ROOT/bin/otelcol-contrib}"
 COLLECTOR_CONFIG="$SUPPORT_ROOT/otel/collector.yaml"
 LOG_DIR="$HOME/Library/Logs/RunCat AI Usage"
-OUTPUT_DIR="${RUNCAT_AI_USAGE_OUTPUT_DIR:-}"
 PYTHON_BIN="${RUNCAT_AI_USAGE_PYTHON:-/usr/bin/python3}"
 LAUNCH_AGENT="$HOME/Library/LaunchAgents/$LABEL.plist"
 DOMAIN="gui/$(id -u)"
@@ -44,34 +42,8 @@ PACKAGE_VERSION=$(
         "from runcat_ai_usage import __version__; print(__version__)"
 )
 
-if [ -z "$OUTPUT_DIR" ]; then
-    OUTPUT_DIR=$("$PYTHON_BIN" - "$LAUNCH_AGENT" "$HOME/RunCatMetrics" <<'PYTHON'
-import plistlib
-from xml.parsers.expat import ExpatError
-import sys
-try:
-    with open(sys.argv[1], "rb") as source:
-        value = plistlib.load(source)["EnvironmentVariables"]["RUNCAT_AI_USAGE_OUTPUT_DIR"]
-    print(value)
-except (OSError, ValueError, KeyError, TypeError, AttributeError, ExpatError):
-    print(sys.argv[2])
-PYTHON
-    )
-fi
-if [ -z "$STATE_DIR" ]; then
-    STATE_DIR=$("$PYTHON_BIN" - "$LAUNCH_AGENT" "$SUPPORT_ROOT/state" <<'PYTHON'
-import plistlib
-from xml.parsers.expat import ExpatError
-import sys
-try:
-    with open(sys.argv[1], "rb") as source:
-        value = plistlib.load(source)["EnvironmentVariables"]["RUNCAT_AI_USAGE_STATE_DIR"]
-    print(value)
-except (OSError, ValueError, KeyError, TypeError, AttributeError, ExpatError):
-    print(sys.argv[2])
-PYTHON
-    )
-fi
+STATE_DIR=$("$PYTHON_BIN" -I "$ROOT/scripts/state.py" directory state "$HOME")
+OUTPUT_DIR=$("$PYTHON_BIN" -I "$ROOT/scripts/state.py" directory output "$HOME")
 if [ -z "${RUNCAT_AI_USAGE_COLLECTOR:-}" ]; then
     sh "$ROOT/scripts/install-collector.sh" "$COLLECTOR_BIN"
 fi
@@ -193,7 +165,6 @@ for suffix, program, args in (
     with worker_path.open("wb") as output:
         plistlib.dump(worker, output)
 PY
-rm -f "$SUPPORT_ROOT/uninstalled-monitor.plist"
 
 rm -rf "$APP"
 mv "$STAGING_APP" "$APP"
@@ -249,6 +220,7 @@ for JOB in "$LABEL.receiver" "$LABEL.collector" "$LABEL"; do
     launchctl kickstart "$DOMAIN/$JOB"
 done
 
+rm -f "$SUPPORT_ROOT/uninstalled-monitor.plist"
 echo
 echo "Installed $APP_NAME."
 echo "Metrics: $OUTPUT_DIR"

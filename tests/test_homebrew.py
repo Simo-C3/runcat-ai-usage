@@ -129,7 +129,8 @@ class HomebrewInstallationTests(unittest.TestCase):
             env = {"HOME": directory, "PATH": directory + ":" + os.environ["PATH"],
                    "RUNCAT_AI_USAGE_PYTHON": sys.executable, "RUNCAT_AI_USAGE_COLLECTOR": str(stub)}
             subprocess.run(["sh", str(INSTALLER), "--no-open"], check=True, capture_output=True,
-                           env=dict(env, RUNCAT_AI_USAGE_STATE_DIR=str(state)), timeout=60)
+                           env=dict(env, RUNCAT_AI_USAGE_STATE_DIR=str(state),
+                                    RUNCAT_AI_USAGE_OUTPUT_DIR=str(home / "Custom Output")), timeout=60)
             # A new shell has no install-time state override.
             cli = [sys.executable, str(ROOT / "src/runcat_ai_usage.py"), "claude"]
             work = home / ".claude-work"
@@ -141,6 +142,20 @@ class HomebrewInstallationTests(unittest.TestCase):
             profiles = json.loads((state / "claude-accounts.json").read_text())
             self.assertEqual(profiles[""]["source"], "telemetry")
             self.assertEqual(profiles["work"]["source"], "statusline")
+            subprocess.run(["sh", str(INSTALLER.with_name("uninstall.sh"))], env=env, check=True,
+                           capture_output=True, timeout=60)
+            saved = home / "Library/Application Support/RunCat AI Usage/uninstalled-monitor.plist"
+            self.assertTrue(saved.is_file())
+            subprocess.run(["sh", str(INSTALLER), "--no-open"], check=True, capture_output=True,
+                           env=env, timeout=60)
+            self.assertFalse(saved.exists())
+            agent = home / "Library/LaunchAgents/dev.runcat.ai-usage.plist"
+            paths = plistlib.loads(agent.read_bytes())["EnvironmentVariables"]
+            self.assertEqual(paths["RUNCAT_AI_USAGE_STATE_DIR"], str(state))
+            self.assertEqual(paths["RUNCAT_AI_USAGE_OUTPUT_DIR"], str(home / "Custom Output"))
+            listing = subprocess.check_output([*cli, "list"], env=env, text=True)
+            self.assertIn("(default) [telemetry]", listing)
+            self.assertIn("work [statusline]", listing)
             (state / "history.db").touch()
             subprocess.run(["sh", str(INSTALLER.with_name("uninstall.sh")), "--purge"],
                            check=True, capture_output=True, env=env, timeout=60)

@@ -15,12 +15,12 @@ from xml.parsers.expat import ExpatError
 
 # The installer runs Python in isolated mode.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from storage import open_directory
+from storage import default_output_directory, default_state_directory, open_directory, snapshot_manifest
 
 
 # Only these names are reserved inside a new, installer-created state directory.
 FILES = {
-    ".": r"(?:history|telemetry)\.db(?:-wal|-shm|-journal)?|(?:display|claude-accounts|profile-snapshots)\.json",
+    ".": r"(?:history|telemetry)\.db(?:-wal|-shm|-journal)?|(?:display|claude-accounts|profile-snapshots(?:-[0-9a-f]{64})?)\.json",
     "cache": r"(?:codex|github-copilot|claude-code(?:(?:-[0-9a-f]{8})?-[0-9a-f]{16})?)\.json",
     "statusline": r"claude-code(?:-[0-9a-f]{8})?\.json",
     "collector-queue": r"exporter_otlp_http_runcat_metrics",
@@ -106,7 +106,7 @@ def purge_custom(state, marker):
     marker.unlink()
 
 
-def purge_snapshots(output, recorded):
+def purge_snapshots(output, state):
     try:
         root = open_directory(output)
     except FileNotFoundError:
@@ -115,17 +115,20 @@ def purge_snapshots(output, recorded):
         print(f"Kept output directory {output}: {error}", file=sys.stderr)
         return
     try:
+        recorded = read_record(state / "profile-snapshots.json")
+        recorded.update(read_record(snapshot_manifest(state, output)))
         for name in os.listdir(root):
             if not re.fullmatch(r"(?:codex|github-copilot|claude-code(?:-[a-z0-9][a-z0-9_-]{0,47})?)\.json", name):
                 continue
             try:
                 info = os.stat(name, dir_fd=root, follow_symlinks=False)
-                if name not in recorded or not stat.S_ISREG(info.st_mode):
+                expected = recorded.get(name)
+                if not expected or not stat.S_ISREG(info.st_mode):
                     print(f"Kept unverified snapshot: {output / name}", file=sys.stderr)
                     continue
                 with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=root), "rb") as source:
                     digest = hashlib.sha256(source.read()).hexdigest()
-                if digest == recorded[name]:
+                if digest == expected:
                     os.unlink(name, dir_fd=root)
                 else:
                     print(f"Kept edited snapshot: {output / name}", file=sys.stderr)
@@ -154,11 +157,10 @@ def purge(support, agent):
         print("Skipped state and snapshots: no verified state path.", file=sys.stderr)
         return
     output = directory("RUNCAT_AI_USAGE_OUTPUT_DIR")
-    recorded = {} if state.is_symlink() else read_record(state / "profile-snapshots.json")
-    if output is not None:
-        purge_snapshots(output, recorded)
-    elif recorded:
-        print("Skipped snapshots: no verified output path.", file=sys.stderr)
+    if output is not None and not state.is_symlink():
+        purge_snapshots(output, state)
+    else:
+        print("Skipped snapshots: no verified state or output path.", file=sys.stderr)
     if state == support / "state" and not state.is_symlink():
         if state.is_dir():
             shutil.rmtree(state)
@@ -170,11 +172,22 @@ def purge(support, agent):
         if state.is_symlink() or state.exists():
             print(f"Kept custom or linked state directory: {state}", file=sys.stderr)
             print("Review history.db, telemetry.db, display.json, claude-accounts.json, "
-                  "profile-snapshots.json, cache, statusline and collector-queue before manual removal.",
+                  "profile-snapshots*.json, cache, statusline and collector-queue before manual removal.",
                   file=sys.stderr)
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "directory":
+        resolve = {"state": default_state_directory, "output": default_output_directory}[sys.argv[2]]
+        try:
+            directory = resolve(Path(sys.argv[3]))
+            if not directory.is_absolute() or "\n" in str(directory):
+                sys.exit("Choose an absolute directory without newlines.")
+            print(directory)
+        except (OSError, ValueError, RuntimeError) as error:
+            sys.exit(str(error))
+        sys.exit(0)
+
     action, support_root, path = sys.argv[1:4]
     if action == "prepare":
         try:

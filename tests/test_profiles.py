@@ -124,6 +124,49 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(REGISTRY.load(override)[""].title, "env")
             self.assertEqual(REGISTRY.load(self.state)[""].title, "cli")
 
+    def test_missing_retained_state_requires_explicit_override(self):
+        saved = self.home / "Library/Application Support/RunCat AI Usage/uninstalled-monitor.plist"
+        saved.parent.mkdir(parents=True)
+        saved.write_bytes(plistlib.dumps({"EnvironmentVariables": {
+            "RUNCAT_AI_USAGE_STATE_DIR": str(self.state)}}))
+        with mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch("app.run_once") as collect:
+            self.assertEqual(main(["collect"]), 1)
+            collect.assert_not_called()
+            self.cli("set", "--source", "telemetry")
+            self.assertIsNone(services(self.home, self.state)[0].fetcher)
+
+    def test_manual_serve_uses_installed_paths_and_keeps_output_digests_separate(self):
+        agent = self.home / "Library/LaunchAgents/dev.runcat.ai-usage.plist"
+        agent.parent.mkdir(parents=True)
+        agent.write_bytes(plistlib.dumps({"EnvironmentVariables": {
+            "RUNCAT_AI_USAGE_STATE_DIR": str(self.state), "RUNCAT_AI_USAGE_OUTPUT_DIR": str(self.output)}}))
+        self.cli("add", "work", self.work, "--title", "old")
+        other = self.home / "alternate"
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch(
+                "app.serve", side_effect=lambda home, out, state, port: render(home, out, state)):
+            main(["serve"])
+            card = self.output / "claude-code-work.json"
+            self.assertEqual(json.loads(card.read_text())["title"], "old")
+            self.assertFalse((self.home / "RunCatMetrics").exists())
+            self.cli("set", "work", "--title", "new")
+            os.environ["RUNCAT_AI_USAGE_OUTPUT_DIR"] = str(other)
+            main(["serve"])
+            self.assertEqual(json.loads((other / card.name).read_text())["title"], "new")
+            main(["--output-dir", str(self.output), "serve"])
+            self.assertEqual(json.loads(card.read_text())["title"], "new")
+
+    def test_previous_snapshot_record_allows_first_update_after_upgrade(self):
+        self.cli("add", "work", self.work)
+        render(self.home, self.output, self.state)
+        old = self.state / "profile-snapshots.json"
+        next(self.state.glob("profile-snapshots-*.json")).rename(old)
+        self.cli("set", "work", "--title", "updated")
+        render(self.home, self.output, self.state)
+        card = self.output / "claude-code-work.json"
+        self.assertEqual(json.loads(card.read_text())["title"], "updated")
+        self.assertTrue(list(self.state.glob("profile-snapshots-*.json")))
+
     def test_local_sources_never_read_keychain_or_export_titles(self):
         self.cli("set", "--source", "telemetry")
         self.cli("add", "corp", self.work, "--source", "statusline", "--title", "SecretTeam")

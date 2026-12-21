@@ -2,11 +2,13 @@ import errno
 import hashlib
 import json
 import os
+import plistlib
 import secrets
 import stat
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional
+from xml.parsers.expat import ExpatError
 
 
 def configuration_exists(path: Path) -> bool:
@@ -21,6 +23,44 @@ def configuration_exists(path: Path) -> bool:
             entry.stat()
         return entry == path
     return False
+
+
+def monitor_directory(home: Path, key: str, default: Path) -> Path:
+    """Prefer explicit settings, then the live or retained monitor configuration."""
+    if os.environ.get(key):
+        return Path(os.environ[key]).expanduser()
+    saved = home / "Library/Application Support/RunCat AI Usage/uninstalled-monitor.plist"
+    for agent in (home / "Library/LaunchAgents/dev.runcat.ai-usage.plist", saved):
+        if not configuration_exists(agent):
+            continue
+        if not stat.S_ISREG(agent.lstat().st_mode):
+            raise ValueError(f"Expected a regular monitor configuration: {agent}")
+        try:
+            with agent.open("rb") as source:
+                value = plistlib.load(source)["EnvironmentVariables"][key]
+            if not isinstance(value, str) or "\0" in value or not Path(value).is_absolute():
+                raise ValueError("expected an absolute path")
+        except (KeyError, TypeError, ValueError, ExpatError) as error:
+            raise ValueError(f"Invalid {key} in {agent}. Set {key} explicitly.") from error
+        directory = Path(value)
+        if agent == saved and key == "RUNCAT_AI_USAGE_STATE_DIR" and not directory.is_dir():
+            raise ValueError(f"Saved state directory unavailable: {directory}. Set {key} explicitly.")
+        return directory
+    return default
+
+
+def default_state_directory(home: Path) -> Path:
+    return monitor_directory(home, "RUNCAT_AI_USAGE_STATE_DIR", home / "Library/Application Support/RunCat AI Usage/state")
+
+
+def default_output_directory(home: Path) -> Path:
+    return monitor_directory(home, "RUNCAT_AI_USAGE_OUTPUT_DIR", home / "RunCatMetrics")
+
+
+def snapshot_manifest(state: Path, output: Path) -> Path:
+    """Keep writers for different destinations independent without storing absolute paths."""
+    key = hashlib.sha256(os.fsencode(output.resolve())).hexdigest()
+    return state / f"profile-snapshots-{key}.json"
 
 
 def read_object(path: Path) -> Optional[Dict[str, Any]]:

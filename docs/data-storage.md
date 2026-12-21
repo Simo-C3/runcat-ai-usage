@@ -13,7 +13,7 @@
 | `~/RunCatMetrics/*.json` | RunCat Neoが読む3サービスのスナップショット |
 | `~/Library/Application Support/RunCat AI Usage/state/display.json` | 表示設定 |
 | `.../state/claude-accounts.json` | プロファイルの表示名・プラン名・取得方法と設定ディレクトリのハッシュ（先頭8桁） |
-| `.../state/profile-snapshots.json` | 全サービスの出力ファイル名と最後に生成した内容のSHA-256。更新・削除時の照合に使用 |
+| `.../state/profile-snapshots-<出力先のSHA-256>.json` | 出力先別にファイル名と最後に生成した内容のSHA-256を記録。旧形式の `profile-snapshots.json` も照合に使用 |
 | `.../state/statusline/*.json` | ステータスライン入力から抽出した使用量・リセット時刻・受信時刻。元の入力JSONは保存しない |
 | `.../state/cache/*.json` | 最後に成功した利用量と取得時刻。Claudeはサインインごとに分離 |
 | `.../state/telemetry.db` | 受信した残量・ネイティブ利用増分・重複排除用のストリーム状態 |
@@ -72,8 +72,10 @@ JSONと設定ファイルは一時ファイルからの置換で更新し、RunC
 
 ## 削除
 
-通常のアンインストールでは履歴とJSONを残します。後から削除できるよう、モニターの起動設定を
-`.../uninstalled-monitor.plist` に移し、再インストール時または `--purge` 時に削除します。
+通常のアンインストールでは履歴とJSONを残し、モニターの起動設定を
+`.../uninstalled-monitor.plist` に退避します。再インストールで設定・履歴の保存先とJSON出力先を引き継ぎ、
+起動に成功した後に退避ファイルを削除します。`--purge` でも退避ファイルを削除します。
+削除するJSONは今回指定した出力先、または設定から特定した出力先のものだけです。
 データも削除する場合は、Formulaを
 削除する前に `--purge` を指定します。
 

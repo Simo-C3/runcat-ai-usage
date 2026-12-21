@@ -340,7 +340,9 @@ runcat-ai-usage-uninstall --purge
 
 Remove the three Custom Metrics sources from RunCat Neo separately.
 
-A normal uninstall retains the monitor configuration for a later `--purge`.
+A normal uninstall retains both directories for reinstallation or a later `--purge`.
+Manual `serve` uses the same output path unless overridden by `--output-dir` or
+`RUNCAT_AI_USAGE_OUTPUT_DIR`. Each destination has its own snapshot hashes.
 If the state path is missing, cleanup skips history and snapshots.
 Use an output path without symlinks, including parent directories. Updates
 and cleanup skip linked paths. Standard macOS aliases such as `/tmp` are allowed.
