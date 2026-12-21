@@ -4,9 +4,9 @@
 class RuncatAiUsage < Formula
   desc "AI plan usage cards for RunCat Neo"
   homepage "https://github.com/Simo-C3/runcat-ai-usage"
-  url "https://github.com/Simo-C3/runcat-ai-usage/releases/download/v0.5.1/runcat-ai-usage-0.5.1.tar.gz"
-  version "0.5.1"
-  sha256 "2998d4aa9360a85dcf9b954ec7e8c04328dd379912bd5abca80c8b20f41db60f"
+  url "https://github.com/Simo-C3/runcat-ai-usage/releases/download/v0.6.0/runcat-ai-usage-0.6.0.tar.gz"
+  version "0.6.0"
+  sha256 "4ac183a1c2d06781bc80dfa98d80b4393517a008c9d4921755667e3fbb6a2406"
   license "MIT"
 
   depends_on :macos
@@ -57,6 +57,6 @@ class RuncatAiUsage < Formula
   end
 
   test do
-    assert_match "runcat-ai-usage 0.5.1", shell_output("#{bin}/runcat-ai-usage --version")
+    assert_match "runcat-ai-usage 0.6.0", shell_output("#{bin}/runcat-ai-usage --version")
   end
 end
